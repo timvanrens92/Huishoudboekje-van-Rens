@@ -6,7 +6,8 @@ import {
   parseAmount, formatAmount, formatRound, amountInput, isoDate, monthOf, shiftMonth,
   occurrencesBetween, perMonth, totals, byCategory, toCsv,
 } from './lib.js';
-import { decode, readBankFile, addKeys, prepare } from './import.js';
+import { decode, readBankFile, addKeys, uniqueRows, prepare } from './import.js';
+import { pdfPages, readRaboPdf } from './rabopdf.js';
 
 const URL_ = import.meta.env.VITE_SUPABASE_URL;
 const KEY = import.meta.env.VITE_SUPABASE_KEY;
@@ -457,7 +458,7 @@ function exportCsv() {
 /* ---------- importeren van de bank ---------- */
 function importDialog() {
   openDialog('Importeren van je bank', `<form>
-    <p>Kies het CSV-bestand dat je bij Rabobank of RegioBank (nu ASN Bank) hebt gedownload. Heb je meerdere rekeningen, kies dan alle bestanden tegelijk. Overboekingen tussen je eigen rekeningen tellen dan niet mee.</p>
+    <p>Kies het bestand dat je bij je bank hebt gedownload: CSV of PDF van Rabobank, of CSV van RegioBank (nu ASN Bank). Heb je meerdere rekeningen, kies dan alle bestanden tegelijk. Overboekingen tussen je eigen rekeningen tellen dan niet mee.</p>
     <label>Bestanden <input name="files" type="file" multiple required></label>
     <p class="muted">Het bestand blijft op dit apparaat. Alleen de boekingen die je hierna goedkeurt, worden opgeslagen.</p>
     <button class="btn">Bekijken</button></form>`);
@@ -468,14 +469,15 @@ function importDialog() {
     let bad = 0;
     for (const file of form.files.files) {
       try {
-        const read = readBankFile(decode(await file.arrayBuffer()));
-        rows.push(...read.rows);
+        const content = await file.arrayBuffer();
+        const isPdf = decode(content.slice(0, 5)) === '%PDF-';
+        const read = isPdf ? readRaboPdf(await pdfPages(content)) : readBankFile(decode(content));
+        rows.push(...await addKeys(read.rows));
         bad += read.bad;
       } catch (e) { return show('dialogMsg', `${file.name}: ${e.message}`); }
     }
-    const keyed = await addKeys(rows);
     try { await loadData(); } catch (e) { return show('dialogMsg', errorText(e)); }
-    importPreview(prepare(keyed, S.transactions, S.categories), bad);
+    importPreview(prepare(uniqueRows(rows), S.transactions, S.categories), bad);
   });
 }
 
@@ -519,6 +521,7 @@ function importPreview({ accounts, known, matches, groups }, bad) {
     });
     try {
       for (const { row, transaction } of link) {
+        if (transaction.import_key) continue; // al geboekt uit een PDF of CSV
         const rows = await run(sb.from('transactions').update({ import_key: row.import_key }).eq('id', transaction.id).is('import_key', null).select());
         rows.forEach(r => put('transactions', r));
       }
