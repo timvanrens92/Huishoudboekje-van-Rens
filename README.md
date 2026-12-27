@@ -6,7 +6,7 @@ Een gedeeld huishoudboekje voor twee, op de telefoon en de computer.
 - **Boekingen**: uitgaven en inkomsten toevoegen, zoeken en filteren op categorie of persoon.
 - **Vast**: huur, abonnementen en salaris worden op hun datum vanzelf geboekt (per week, 4 weken, maand, kwartaal, half jaar of jaar).
 - **Budget**: een bedrag per maand per categorie, met een balk die laat zien hoeveel er nog is.
-- **Importeren van je bank**: lees CSV-bestanden van Rabobank en RegioBank (nu ASN Bank) in via het menu.
+- **Importeren van je bank**: lees CSV-bestanden van Rabobank en RegioBank (nu ASN Bank) of PDF-afschriften van Rabobank in via het menu.
 - Jullie zien elkaars wijzigingen live, en je kunt alles downloaden voor Excel.
 
 De app is een statische webapp (Vite). Inloggen en gegevens lopen via een eigen **Supabase**-database.
@@ -52,9 +52,11 @@ Log in en zet via het menu **Inloggen in twee stappen** aan, allebei op je eigen
 
 ## Importeren van je bank
 1. Download op de computer je transacties als **CSV**. Bij Rabobank via **Transacties downloaden**, bij RegioBank/ASN Bank via **Zelf regelen → Rekeningen → Bij- en afschrijvingen downloaden**.
+   Heb je alleen de Rabo App, dan kun je ook de **PDF** van je rekeningafschrift gebruiken.
 2. Kies in de app **Menu → Importeren van je bank** en selecteer de bestanden van al je rekeningen tegelijk.
 3. Controleer de categorieën en tik op **Importeren**.
 
+- Een PDF wordt alleen geaccepteerd als alle bedragen precies optellen tot de totalen die Rabobank erboven zet. Klopt dat niet, dan wordt er niets geïmporteerd.
 - Perioden mogen overlappen: elke bankregel wordt maar één keer geboekt. Gooi je een geïmporteerde boeking weg, dan komt die bij een volgende import met dezelfde periode wel weer als nieuw in beeld.
 - Een regel met hetzelfde bedrag als een vaste post (hooguit 5 dagen verschil) of een eigen boeking (hooguit 3 dagen) wordt daaraan gekoppeld in plaats van dubbel geboekt. Dat kun je per regel uitzetten.
 - Het bestand zelf wordt niet verstuurd of bewaard. Rekeningnummers worden niet opgeslagen, wel een onleesbaar kenmerk (hash) per regel.

@@ -102,29 +102,34 @@ export function readBankFile(content) {
   if (head.includes('creditcard')) throw new Error('Dit is een creditcardbestand. Kies bij Rabobank de transacties van je betaalrekening.');
   if (head.includes('iban/bban')) lines = readRabobank(text);
   else if (regio) lines = readRegiobank(text, regio[1]);
-  else throw new Error('Dit bestand herken ik niet. Kies bij het downloaden van Rabobank, RegioBank of ASN Bank voor CSV.');
+  else throw new Error('Dit bestand herken ik niet. Kies bij het downloaden van RegioBank of ASN Bank voor CSV, en bij Rabobank voor CSV of PDF.');
   const rows = lines.filter(Boolean);
   return { rows, bad: lines.length - rows.length };
 }
 
-/** Geeft elke bankregel een vaste, onleesbare sleutel, zodat dezelfde regel nooit twee keer geboekt wordt. */
+/**
+ * Geeft elke regel van één bestand een vaste, onleesbare sleutel, zodat dezelfde regel nooit twee keer geboekt wordt.
+ * Per bestand aanroepen: gelijke betalingen op één dag worden binnen het bestand geteld.
+ */
 export async function addKeys(rows) {
   const seen = new Map();
-  const out = new Map();
+  const out = [];
   for (const r of rows) {
-    // Zonder volgnummer telt de inhoud, met een teller voor gelijke betalingen op één dag.
-    let id = [r.account, r.date, r.kind, r.amount_cents, r.ref || `${r.other}|${r.description}`].join('|');
+    // Een PDF heeft geen volgnummer; de omschrijving telt niet mee, want die kan bij een betere lezing veranderen.
+    const pdf = r.source === 'pdf';
+    let id = [r.account, r.date, r.kind, r.amount_cents, pdf ? '' : r.ref || `${r.other}|${r.description}`].join('|');
     if (!r.ref) {
       const n = (seen.get(id) || 0) + 1;
       seen.set(id, n);
       id += `|${n}`;
     }
     const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(id));
-    const import_key = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
-    out.set(import_key, { ...r, import_key });
+    const hex = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+    out.push({ ...r, import_key: (pdf ? 'pdf:' : '') + hex });
   }
-  return [...out.values()];
+  return uniqueRows(out);
 }
+export const uniqueRows = rows => [...new Map(rows.map(r => [r.import_key, r])).values()];
 
 /** "Albert Heijn 1521" en "ALBERT HEIJN 8810" zijn dezelfde winkel. */
 export const payee = s => clean(s).toLowerCase().replace(/[^\p{L}\s]+/gu, ' ').replace(/\s+/g, ' ').trim() || clean(s).toLowerCase();
@@ -156,7 +161,12 @@ export function prepare(rows, transactions, categories) {
   const own = new Set(rows.map(r => r.account));
   const fresh = rows.filter(r => !known.has(r.import_key)).sort((a, b) => a.date.localeCompare(b.date));
 
-  const open = new Set(transactions.filter(t => !t.import_key));
+  // Zelf ingevoerd of vast, of al uit de andere bestandssoort (PDF of CSV) gehaald: die hebben een andere sleutel.
+  const isPdf = key => key.startsWith('pdf:');
+  const sameName = (a, b) => payee(a).startsWith(payee(b)) || payee(b).startsWith(payee(a));
+  const mayMatch = (t, r) => !t.import_key
+    || (isPdf(t.import_key) !== isPdf(r.import_key) && sameName(t.description, r.description));
+  const open = new Set(transactions);
   const matches = [];
   const groups = new Map();
   const learned = new Map();
@@ -169,7 +179,7 @@ export function prepare(rows, transactions, categories) {
   for (const r of fresh) {
     const transfer = own.has(r.other) && r.other !== r.account;
     const match = !transfer && [...open]
-      .filter(t => t.kind === r.kind && t.amount_cents === r.amount_cents && days(t.date, r.date) <= (t.recurring_id ? 5 : 3))
+      .filter(t => t.kind === r.kind && t.amount_cents === r.amount_cents && days(t.date, r.date) <= (t.recurring_id ? 5 : 3) && mayMatch(t, r))
       .sort((a, b) => days(a.date, r.date) - days(b.date, r.date))[0];
     if (match) {
       open.delete(match);
