@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Huishoudboekje</title>
+<meta name="description" content="Gedeeld huishoudboekje">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#f3f5f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121614" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-title" content="Huishoudboekje">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+</head>
+<body>
+<main id="login" class="login" hidden>
+  <h1>Huishoudboekje</h1>
+  <form id="loginForm">
+    <label>E-mailadres <input name="email" type="email" autocomplete="username" required></label>
+    <label>Wachtwoord <input name="password" type="password" autocomplete="current-password" required></label>
+    <button class="btn">Inloggen</button>
+  </form>
+  <form id="codeForm" hidden>
+    <label>Code uit je authenticator-app
+      <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" required></label>
+    <button class="btn">Bevestigen</button>
+    <button class="btn ghost" type="button" data-act="logout">Ander account</button>
+  </form>
+  <p class="notice" id="loginMsg" role="alert" hidden></p>
+</main>
+
+<div id="app" hidden>
+  <header class="top">
+    <div class="month">
+      <button class="icon" data-act="month" data-n="-1" aria-label="Vorige maand"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h1 id="monthTitle"></h1>
+      <button class="icon" data-act="month" data-n="1" aria-label="Volgende maand"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+    </div>
+    <button class="icon" data-act="menu" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  </header>
+  <p class="notice" id="notice" role="alert" hidden></p>
+  <main id="view"></main>
+  <button class="fab" data-act="new-tx" aria-label="Boeking toevoegen"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  <nav aria-label="Onderdelen">
+    <button data-act="tab" data-tab="overzicht"><svg viewBox="0 0 24 24"><path d="M5 20v-7M12 20V4M19 20v-10"/></svg>Overzicht</button>
+    <button data-act="tab" data-tab="boekingen"><svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>Boekingen</button>
+    <button data-act="tab" data-tab="vast"><svg viewBox="0 0 24 24"><path d="M4 11a8 8 0 0 1 14-4l2 2M20 4v5h-5M20 13a8 8 0 0 1-14 4l-2-2M4 20v-5h5"/></svg>Vast</button>
+    <button data-act="tab" data-tab="budget"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M16 3.5A9 9 0 0 1 20.5 8H16z"/></svg>Budget</button>
+  </nav>
+</div>
+<dialog id="dialog"></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

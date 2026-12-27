@@ -1,0 +1,538 @@
+import '@fontsource-variable/bricolage-grotesque';
+import '@fontsource-variable/figtree';
+import './style.css';
+import { createClient } from '@supabase/supabase-js';
+import {
+  parseAmount, formatAmount, formatRound, amountInput, isoDate, monthOf, shiftMonth,
+  occurrencesBetween, perMonth, totals, byCategory, toCsv,
+} from './lib.js';
+
+const URL_ = import.meta.env.VITE_SUPABASE_URL;
+const KEY = import.meta.env.VITE_SUPABASE_KEY;
+const sb = URL_ && KEY ? createClient(URL_, KEY) : null;
+
+const TABLES = ['categories', 'recurring', 'transactions'];
+const today = () => isoDate(new Date());
+const emptyState = () => ({
+  user: null, members: [], categories: [], recurring: [], transactions: [],
+  tab: 'overzicht', month: monthOf(today()), search: '', category: '', person: '',
+});
+let S = emptyState();
+let channel = null;
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const show = (id, text) => { $(id).textContent = text || ''; $(id).hidden = !text; };
+let toastTimer;
+function toast(text) {
+  show('toast', text);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => show('toast', ''), 2600);
+}
+
+/* ---------- opslag ---------- */
+async function run(query) {
+  const { data, error } = await query;
+  if (error) throw error;
+  return data;
+}
+function errorText(e) {
+  if (!navigator.onLine || /fetch/i.test(e?.message || '')) return 'Geen verbinding. Controleer je internet en probeer het opnieuw.';
+  return `Dat lukte niet: ${e?.message || 'onbekende fout'}`;
+}
+
+async function fetchAll(table) {
+  const size = 1000; // Supabase geeft per keer hooguit 1000 rijen
+  const rows = [];
+  for (;;) {
+    const page = await run(sb.from(table).select('*').order('id').range(rows.length, rows.length + size - 1));
+    rows.push(...page);
+    if (page.length < size) return rows;
+  }
+}
+async function loadData() {
+  const rows = await Promise.all(TABLES.map(fetchAll));
+  TABLES.forEach((t, i) => { S[t] = rows[i]; });
+}
+function put(table, row) {
+  const i = S[table].findIndex(x => x.id === row.id);
+  if (i < 0) S[table].push(row); else S[table][i] = row;
+}
+const drop = (table, id) => { S[table] = S[table].filter(x => x.id !== id); };
+
+async function save(table, id, values) {
+  const q = id ? sb.from(table).update(values).eq('id', id) : sb.from(table).insert(values);
+  put(table, await run(q.select().single()));
+}
+async function remove(table, id) {
+  await run(sb.from(table).delete().eq('id', id));
+  drop(table, id);
+}
+
+async function refresh() {
+  try {
+    await run(sb.rpc('book_recurring'));
+    await loadData();
+    show('notice', '');
+  } catch (e) { show('notice', errorText(e)); }
+  render();
+}
+function listen() {
+  channel = sb.channel('huishouden');
+  for (const table of TABLES) {
+    channel.on('postgres_changes', { event: '*', schema: 'public', table }, p => {
+      if (p.eventType === 'DELETE') drop(table, p.old.id); else put(table, p.new);
+      render();
+    });
+  }
+  channel.subscribe();
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && S.user) refresh(); // na slapen kan er iets gemist zijn
+});
+
+/* ---------- inloggen ---------- */
+function showLogin(message, codeStep = false) {
+  $('app').hidden = true;
+  $('login').hidden = false;
+  $('loginForm').hidden = codeStep;
+  $('codeForm').hidden = !codeStep;
+  show('loginMsg', message);
+}
+async function enter() {
+  const { data: level, error } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+  if (error) return showLogin(errorText(error));
+  if (level.nextLevel === 'aal2' && level.currentLevel !== 'aal2') return showLogin('', true);
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return showLogin();
+  try {
+    S.members = await run(sb.from('members').select('*').order('name'));
+  } catch (e) { return showLogin(errorText(e)); }
+  const email = session.user.email.toLowerCase();
+  if (!S.members.some(m => m.email === email)) {
+    await sb.auth.signOut({ scope: 'local' });
+    return showLogin('Dit account heeft geen toegang tot dit huishoudboekje.');
+  }
+  S.user = email;
+  $('login').hidden = true;
+  $('app').hidden = false;
+  await refresh();
+  if (!channel) listen();
+}
+async function logout() {
+  await sb.auth.signOut({ scope: 'local' });
+  location.reload(); // wist alle gegevens uit het geheugen
+}
+function onSubmit(form, handler) {
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const btn = form.querySelector('.btn');
+    btn.disabled = true;
+    try { await handler(Object.fromEntries(new FormData(form)), form); } finally { btn.disabled = false; }
+  });
+}
+onSubmit($('loginForm'), async (v, form) => {
+  const { error } = await sb.auth.signInWithPassword({ email: v.email.trim(), password: v.password });
+  if (error) return showLogin(error.code === 'invalid_credentials' ? 'E-mailadres of wachtwoord klopt niet.' : errorText(error));
+  form.reset();
+  await enter();
+});
+onSubmit($('codeForm'), async (v, form) => {
+  const { data } = await sb.auth.mfa.listFactors();
+  const { error } = await sb.auth.mfa.challengeAndVerify({ factorId: data?.totp[0]?.id, code: v.code.replace(/\s/g, '') });
+  form.reset();
+  if (error) return showLogin('Die code klopt niet. Probeer de nieuwste code.', true);
+  await enter();
+});
+
+/* ---------- namen ---------- */
+const category = id => S.categories.find(c => c.id === id);
+const categoryName = id => category(id)?.name ?? 'Onbekend';
+const memberName = email => S.members.find(m => m.email === email)?.name ?? 'Samen';
+const byName = (a, b) => a.name.localeCompare(b.name, 'nl');
+const inMonth = m => S.transactions.filter(t => monthOf(t.date) === m);
+const monthLabel = (m, opt = { month: 'long', year: 'numeric' }) =>
+  new Date(m + '-15T12:00:00').toLocaleDateString('nl-NL', opt);
+const dayLabel = d => new Date(d + 'T12:00:00').toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' });
+const shortDate = d => new Date(d + 'T12:00:00').toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' });
+const PERIODS = [
+  ['1-week', 'Elke week'], ['4-week', 'Elke 4 weken'], ['1-month', 'Elke maand'],
+  ['3-month', 'Elk kwartaal'], ['6-month', 'Elk half jaar'], ['12-month', 'Elk jaar'],
+];
+const periodName = r => PERIODS.find(p => p[0] === `${r.every}-${r.unit}`)?.[1] ?? '';
+const signed = t => (t.kind === 'inkomst' ? `<span class="num plus">+ ${formatAmount(t.amount_cents)}</span>` : `<span class="num">${formatAmount(t.amount_cents)}</span>`);
+
+/* ---------- schermen ---------- */
+function render() {
+  if (!S.user) return;
+  const title = { vast: 'Vaste posten', budget: 'Budget per maand' }[S.tab];
+  $('monthTitle').textContent = title ?? monthLabel(S.month);
+  document.querySelector('.month').classList.toggle('plain', !!title);
+  document.querySelector('.fab').hidden = !!title;
+  for (const b of document.querySelectorAll('nav button')) {
+    b.toggleAttribute('aria-current', b.dataset.tab === S.tab);
+  }
+  // Bij live bijwerken mag het zoekveld de focus en de cursor niet kwijtraken.
+  const focused = document.activeElement;
+  const keep = $('view').contains(focused) && focused.id
+    ? { id: focused.id, at: focused.tagName === 'INPUT' ? focused.selectionStart : null } : null;
+  $('view').innerHTML = VIEWS[S.tab]();
+  for (const el of $('view').querySelectorAll('[data-width]')) el.style.width = `${el.dataset.width}%`;
+  if (keep && $(keep.id)) {
+    $(keep.id).focus({ preventScroll: true });
+    if (keep.at != null) $(keep.id).setSelectionRange(keep.at, keep.at);
+  }
+}
+
+function meter(c, spent) {
+  if (!c.budget_cents) {
+    return `<button class="meter" data-act="show-category" data-id="${c.id}"><span class="row"><span>${esc(c.name)}</span><span class="num">${formatAmount(spent)}</span></span></button>`;
+  }
+  const left = c.budget_cents - spent;
+  const pct = Math.min(100, (spent / c.budget_cents) * 100);
+  const state = left < 0 ? 'over' : pct >= 85 ? 'near' : '';
+  const text = left < 0
+    ? `<span class="over-text">${formatAmount(-left)} te veel</span>` : `nog ${formatAmount(left)}`;
+  return `<button class="meter" data-act="show-category" data-id="${c.id}">
+    <span class="row"><span>${esc(c.name)}</span><span class="num">${formatAmount(spent)}</span></span>
+    <span class="track ${state}"><i data-width="${pct.toFixed(1)}"></i></span>
+    <span class="row muted"><span class="muted">${text}</span><span class="num">budget ${formatRound(c.budget_cents)}</span></span>
+  </button>`;
+}
+
+function chart() {
+  const months = Array.from({ length: 6 }, (_, i) => shiftMonth(S.month, i - 5));
+  const data = months.map(m => ({ m, ...totals(inMonth(m)) }));
+  const max = Math.max(...data.flatMap(d => [d.inkomst, d.uitgave]));
+  if (!max) return '';
+  const power = 10 ** Math.floor(Math.log10(max));
+  const top = [1, 2, 3, 4, 5, 6, 8, 10].map(n => n * power).find(n => n >= max);
+  const W = 400, H = 210, L = 54, B = 180, T = 14, band = (W - L) / 6, bw = 17;
+  const y = v => B - (v / top) * (B - T);
+  const bar = (x, v, cls) => {
+    const h = B - y(v), r = Math.min(4, h);
+    return h > 0 ? `<path class="${cls}" d="M${x} ${B}V${y(v) + r}q0 ${-r} ${r} ${-r}h${bw - 2 * r}q${r} 0 ${r} ${r}V${B}z"/>` : '';
+  };
+  return `<section>
+    <h2>Laatste zes maanden</h2>
+    <div class="legend"><span class="key k-in">Inkomsten</span><span class="key k-out">Uitgaven</span></div>
+    <svg class="chart" viewBox="0 0 ${W} ${H}" role="group" aria-label="Inkomsten en uitgaven per maand">
+      ${[0, top / 2, top].map(v => `<path class="grid" d="M${L} ${y(v)}H${W}"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${formatRound(v)}</text>`).join('')}
+      ${data.map((d, i) => {
+        const x = L + band * i, c = x + band / 2;
+        const label = `${monthLabel(d.m)}: ${formatAmount(d.inkomst)} in, ${formatAmount(d.uitgave)} uit`;
+        return `<g class="${d.m === S.month ? 'now' : ''}" tabindex="0" role="button" data-act="go-month" data-month="${d.m}" aria-label="${label}">
+          <title>${label}</title>${bar(c - bw - 1, d.inkomst, 'in')}${bar(c + 1, d.uitgave, 'out')}
+          <text x="${c}" y="${H - 8}" text-anchor="middle">${monthLabel(d.m, { month: 'short' })}</text>
+          <rect class="hit" x="${x}" y="0" width="${band}" height="${H}" rx="8"/></g>`;
+      }).join('')}
+    </svg>
+    <details><summary>Bekijk als tabel</summary><table>
+      <tr><th>Maand</th><th>In</th><th>Uit</th><th>Over</th></tr>
+      ${data.map(d => `<tr><td>${monthLabel(d.m)}</td><td>${formatAmount(d.inkomst)}</td><td>${formatAmount(d.uitgave)}</td><td>${formatAmount(d.over)}</td></tr>`).join('')}
+    </table></details>
+  </section>`;
+}
+
+const VIEWS = {
+  overzicht() {
+    const list = inMonth(S.month);
+    const t = totals(list);
+    const spent = byCategory(list);
+    const now = monthOf(today());
+    let expect = '';
+    if (S.month === now) {
+      const coming = S.recurring.flatMap(r => occurrencesBetween(r, today(), `${S.month}-31`).map(() => r));
+      const c = totals(coming);
+      if (coming.length) {
+        expect = `<p class="expect">Er komt deze maand nog ${formatAmount(c.uitgave)} aan vaste lasten${c.inkomst ? ` en ${formatAmount(c.inkomst)} aan inkomsten` : ''}. Daarna is er <b class="num">${formatAmount(t.over + c.over)}</b> over.</p>`;
+      }
+    }
+    const rows = S.categories
+      .filter(c => c.kind === 'uitgave' && (spent.get(c.id) || (c.budget_cents && !c.archived)))
+      .sort((a, b) => (spent.get(b.id) || 0) - (spent.get(a.id) || 0) || byName(a, b));
+    return `<section>
+        <div class="hero"><span class="muted">${S.month < now ? 'Overgehouden' : 'Nu over'}</span><b>${formatAmount(t.over)}</b></div>
+        <div class="flow"><span><span class="key k-in">Inkomsten</span><b class="num">${formatAmount(t.inkomst)}</b></span>
+          <span><span class="key k-out">Uitgaven</span><b class="num">${formatAmount(t.uitgave)}</b></span></div>
+        ${expect}
+      </section>
+      <section><div class="head"><h2>Waar het heen ging</h2><button class="link" data-act="tab" data-tab="budget">Budget instellen</button></div>
+        ${rows.length ? `<div>${rows.map(c => meter(c, spent.get(c.id) || 0)).join('')}</div>`
+          : '<p class="empty">Nog geen uitgaven deze maand. Voeg er een toe met de plusknop.</p>'}
+      </section>${chart()}`;
+  },
+
+  boekingen() {
+    const options = (list, current) => list.map(([v, n]) => `<option value="${esc(v)}"${v === current ? ' selected' : ''}>${esc(n)}</option>`).join('');
+    return `<section>
+      <div class="filters">
+        <input id="fSearch" type="search" placeholder="Zoek in ${monthLabel(S.month, { month: 'long' })}" aria-label="Zoeken" value="${esc(S.search)}">
+        <select id="fCategory" aria-label="Categorie">${options([['', 'Alle categorieën'], ...[...S.categories].sort(byName).map(c => [c.id, c.kind === 'inkomst' ? `${c.name} (inkomst)` : c.name])], S.category)}</select>
+        <select id="fPerson" aria-label="Van wie">${options([['', 'Iedereen'], ...S.members.map(m => [m.email, m.name]), ['samen', 'Samen']], S.person)}</select>
+      </div></section><section id="results">${results()}</section>`;
+  },
+
+  vast() {
+    const sum = totals(S.recurring.filter(r => !r.end_date || r.end_date >= today())
+      .map(r => ({ kind: r.kind, amount_cents: perMonth(r) })));
+    const block = (kind, title) => {
+      const list = S.recurring.filter(r => r.kind === kind).sort((a, b) => b.amount_cents - a.amount_cents);
+      return list.length ? `<section><div class="head"><h2>${title}</h2><span class="muted num">${formatAmount(sum[kind])} per maand</span></div>
+        <div class="list">${list.map(r => {
+          const next = occurrencesBetween(r, today(), '9999')[0];
+          return `<button class="item" data-act="edit-rec" data-id="${r.id}"><span><strong>${esc(r.description || categoryName(r.category_id))}</strong>
+            <span class="muted">${periodName(r)}, ${next ? `volgende ${shortDate(next)}` : 'gestopt'}</span></span>${signed(r)}</button>`;
+        }).join('')}</div></section>` : '';
+    };
+    return `<section><p class="muted">Huur, abonnementen, salaris: ze worden op hun datum vanzelf geboekt.</p>
+        <button class="btn" data-act="new-rec">Vaste post toevoegen</button></section>
+      ${block('uitgave', 'Vaste lasten')}${block('inkomst', 'Vaste inkomsten')}`;
+  },
+
+  budget() {
+    const active = S.categories.filter(c => !c.archived).sort(byName);
+    const total = active.reduce((n, c) => n + (c.kind === 'uitgave' ? c.budget_cents || 0 : 0), 0);
+    const block = (kind, title, extra) => `<section><div class="head"><h2>${title}</h2><span class="muted num">${extra}</span></div>
+      <div class="list">${active.filter(c => c.kind === kind).map(c => `<button class="item" data-act="edit-cat" data-id="${c.id}">
+        <strong>${esc(c.name)}</strong>${kind === 'uitgave' ? (c.budget_cents ? `<span class="num">${formatAmount(c.budget_cents)}</span>` : '<span class="muted">geen budget</span>') : ''}</button>`).join('')}</div></section>`;
+    return `<section><p class="muted">Tik op een categorie om het budget of de naam aan te passen.</p>
+        <button class="btn" data-act="new-cat">Categorie toevoegen</button></section>
+      ${block('uitgave', 'Uitgaven', total ? `${formatAmount(total)} per maand` : '')}${block('inkomst', 'Inkomsten', '')}`;
+  },
+};
+
+function results() {
+  const q = S.search.trim().toLowerCase();
+  const list = inMonth(S.month)
+    .filter(t => (!S.category || t.category_id === S.category)
+      && (!S.person || (t.paid_by ?? 'samen') === S.person)
+      && (!q || `${t.description} ${categoryName(t.category_id)} ${amountInput(t.amount_cents)}`.toLowerCase().includes(q)))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at));
+  if (!list.length) return `<p class="empty">${q || S.category || S.person ? 'Niets gevonden met deze filters.' : 'Nog geen boekingen deze maand.'}</p>`;
+  const t = totals(list);
+  const days = Map.groupBy ? Map.groupBy(list, x => x.date)
+    : list.reduce((m, x) => m.set(x.date, [...(m.get(x.date) || []), x]), new Map());
+  return `<p class="muted num">${formatAmount(t.inkomst)} in, ${formatAmount(t.uitgave)} uit</p>${[...days].map(([d, rows]) => `<div><h3 class="day">${dayLabel(d)}</h3>
+    <div class="list">${rows.map(x => `<button class="item" data-act="edit-tx" data-id="${x.id}">
+      <span><strong>${esc(x.description || categoryName(x.category_id))}</strong><span class="muted">${esc(categoryName(x.category_id))}, ${esc(memberName(x.paid_by))}${x.recurring_id ? ', vast' : ''}</span></span>${signed(x)}</button>`).join('')}</div></div>`).join('')}`;
+}
+
+/* ---------- vensters ---------- */
+const dialog = $('dialog');
+function openDialog(title, body) {
+  dialog.innerHTML = `<div class="head"><h2>${title}</h2><button class="icon" data-act="close" aria-label="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>${body}<p class="notice" id="dialogMsg" role="alert" hidden></p>`;
+  if (!dialog.open) dialog.showModal();
+}
+dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
+
+const kindField = kind => `<fieldset class="seg" aria-label="Soort">
+  ${[['uitgave', 'Uitgave'], ['inkomst', 'Inkomst']].map(([v, n]) => `<label><input type="radio" name="kind" value="${v}"${v === kind ? ' checked' : ''}><span>${n}</span></label>`).join('')}</fieldset>`;
+const categoryOptions = (kind, current) => (current ? '' : '<option value="">Kies…</option>') + S.categories
+  .filter(c => c.kind === kind && (!c.archived || c.id === current)).sort(byName)
+  .map(c => `<option value="${c.id}"${c.id === current ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
+const personField = current => `<label>Van <select name="paid_by"><option value="">Samen</option>${S.members.map(m => `<option value="${esc(m.email)}"${m.email === current ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>`;
+const amountField = cents => `<label>Bedrag <input class="amount" name="amount" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${amountInput(cents)}" required></label>`;
+const formActions = id => `<div class="actions"><button class="btn">Opslaan</button>${id ? '<button class="btn danger" type="button" data-act="delete">Verwijderen</button>' : ''}</div>`;
+
+/** Formulier in een venster; `values` maakt van de invoer een rij, of geeft een foutmelding als tekst. */
+function editForm({ title, table, row, fields, values, saved, onDelete }) {
+  openDialog(title, `<form>${fields}${formActions(row?.id)}</form>`);
+  const form = dialog.querySelector('form');
+  form.addEventListener('change', e => {
+    if (e.target.name === 'kind' && form.category_id) form.category_id.innerHTML = categoryOptions(e.target.value);
+  });
+  onSubmit(form, async v => {
+    const out = values(v);
+    if (typeof out === 'string') return show('dialogMsg', out);
+    try {
+      await save(table, row?.id, out);
+      await saved?.();
+      dialog.close();
+      render();
+      toast('Opgeslagen');
+    } catch (e) { show('dialogMsg', errorText(e)); }
+  });
+  const del = form.querySelector('[data-act=delete]');
+  let armed = false;
+  del?.addEventListener('click', async () => {
+    if (!armed) { armed = true; del.textContent = 'Tik nog eens om te verwijderen'; return; }
+    try {
+      await (onDelete ? onDelete() : remove(table, row.id));
+      dialog.close();
+      render();
+      toast('Verwijderd');
+    } catch (e) { show('dialogMsg', errorText(e)); }
+  });
+  if (!row?.id) form.querySelector('[name=amount],[name=name]').focus();
+}
+const BAD_AMOUNT = 'Vul een bedrag in, bijvoorbeeld 12,50.';
+
+function transactionForm(row) {
+  const kind = row?.kind ?? 'uitgave';
+  const date = row?.date ?? (S.month === monthOf(today()) ? today() : `${S.month}-01`);
+  editForm({
+    title: row ? 'Boeking aanpassen' : 'Nieuwe boeking', table: 'transactions', row,
+    fields: `${kindField(kind)}${amountField(row?.amount_cents)}
+      <label>Categorie <select name="category_id" required>${categoryOptions(kind, row?.category_id)}</select></label>
+      <label>Omschrijving (mag leeg) <input name="description" maxlength="200" autocomplete="off" value="${esc(row?.description)}"></label>
+      <div class="pair"><label>Datum <input name="date" type="date" value="${date}" required></label>${personField(row ? row.paid_by : S.user)}</div>`,
+    values(v) {
+      const amount_cents = parseAmount(v.amount);
+      if (!amount_cents) return BAD_AMOUNT;
+      return { kind: v.kind, amount_cents, category_id: v.category_id, date: v.date, description: v.description.trim(), paid_by: v.paid_by || null };
+    },
+  });
+}
+
+function recurringForm(row) {
+  const kind = row?.kind ?? 'uitgave';
+  const period = row ? `${row.every}-${row.unit}` : '1-month';
+  editForm({
+    title: row ? 'Vaste post aanpassen' : 'Nieuwe vaste post', table: 'recurring', row,
+    fields: `${kindField(kind)}${amountField(row?.amount_cents)}
+      <label>Omschrijving <input name="description" maxlength="200" autocomplete="off" placeholder="Bijvoorbeeld huur" value="${esc(row?.description)}" required></label>
+      <div class="pair"><label>Categorie <select name="category_id" required>${categoryOptions(kind, row?.category_id)}</select></label>
+      <label>Hoe vaak <select name="period">${PERIODS.map(([v, n]) => `<option value="${v}"${v === period ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+      <label>Eerste keer <input name="start_date" type="date" value="${row?.start_date ?? today()}" required></label>
+      <label>Stopt op (mag leeg) <input name="end_date" type="date" value="${row?.end_date ?? ''}"></label></div>
+      ${personField(row?.paid_by)}
+      <p class="muted">${row ? 'Een nieuw bedrag geldt voor volgende boekingen. Wat al geboekt is, blijft staan.' : 'Ligt de eerste keer in het verleden, dan worden de boekingen vanaf die datum aangevuld.'}</p>`,
+    values(v) {
+      const amount_cents = parseAmount(v.amount);
+      if (!amount_cents) return BAD_AMOUNT;
+      if (v.end_date && v.end_date < v.start_date) return 'De stopdatum ligt voor de eerste keer.';
+      const [every, unit] = v.period.split('-');
+      return {
+        kind: v.kind, amount_cents, category_id: v.category_id, description: v.description.trim(), paid_by: v.paid_by || null,
+        every: Number(every), unit, start_date: v.start_date, end_date: v.end_date || null,
+      };
+    },
+    saved: refresh,
+    async onDelete() {
+      await remove('recurring', row.id);
+      for (const t of S.transactions) if (t.recurring_id === row.id) t.recurring_id = null;
+    },
+  });
+}
+
+function categoryForm(row) {
+  const used = row && [...S.transactions, ...S.recurring].some(t => t.category_id === row.id);
+  editForm({
+    title: row ? 'Categorie aanpassen' : 'Nieuwe categorie', table: 'categories', row,
+    fields: `${row ? '' : kindField('uitgave')}
+      <label>Naam <input name="name" maxlength="40" autocomplete="off" value="${esc(row?.name)}" required></label>
+      ${row?.kind === 'inkomst' ? '' : `<label>Budget per maand (mag leeg, alleen voor uitgaven) <input name="budget" inputmode="decimal" autocomplete="off" value="${amountInput(row?.budget_cents)}"></label>`}`,
+    values(v) {
+      const kind = row?.kind ?? v.kind;
+      const budget_cents = kind === 'uitgave' && v.budget?.trim() ? parseAmount(v.budget) : null;
+      if (kind === 'uitgave' && v.budget?.trim() && !budget_cents) return BAD_AMOUNT;
+      if (!v.name.trim()) return 'Vul een naam in.';
+      return { kind, name: v.name.trim(), budget_cents };
+    },
+    // Een gebruikte categorie verdwijnt uit de lijsten, maar oude boekingen houden hun naam.
+    onDelete: () => (used ? save('categories', row.id, { archived: true }) : remove('categories', row.id)),
+  });
+}
+
+async function menu() {
+  openDialog('Menu', `<div class="stack"><p class="muted">Ingelogd als ${esc(memberName(S.user))}</p>
+    <button class="btn ghost" data-act="export">Alles downloaden voor Excel</button>
+    <button class="btn ghost" data-act="mfa">Inloggen in twee stappen</button>
+    <button class="btn ghost" data-act="password">Wachtwoord wijzigen</button>
+    <button class="btn danger" data-act="logout">Uitloggen</button></div>`);
+}
+function exportCsv() {
+  const list = [...S.transactions].sort((a, b) => a.date.localeCompare(b.date));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([toCsv(list, categoryName, memberName)], { type: 'text/csv;charset=utf-8' }));
+  a.download = `huishoudboekje-${today()}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  dialog.close();
+}
+function passwordForm() {
+  openDialog('Wachtwoord wijzigen', `<form>
+    <label>Huidig wachtwoord <input name="current" type="password" autocomplete="current-password" required></label>
+    <label>Nieuw wachtwoord (minstens 12 tekens) <input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
+    <button class="btn">Wijzigen</button></form>`);
+  onSubmit(dialog.querySelector('form'), async v => {
+    const { error } = await sb.auth.updateUser({ password: v.password, current_password: v.current });
+    if (error) return show('dialogMsg', errorText(error));
+    dialog.close();
+    toast('Wachtwoord gewijzigd');
+  });
+}
+async function mfaDialog() {
+  const { data, error } = await sb.auth.mfa.listFactors();
+  if (error) return show('dialogMsg', errorText(error));
+  const active = data.totp[0];
+  if (active) {
+    openDialog('Inloggen in twee stappen', `<div class="stack"><p>Staat aan. Bij het inloggen is ook een code uit je authenticator-app nodig.</p>
+      <button class="btn danger" id="mfaOff">Uitzetten</button></div>`);
+    $('mfaOff').onclick = async () => {
+      const { error: e } = await sb.auth.mfa.unenroll({ factorId: active.id });
+      if (e) return show('dialogMsg', errorText(e));
+      dialog.close();
+      toast('Inloggen in twee stappen staat uit');
+    };
+    return;
+  }
+  // Een eerdere, niet afgemaakte poging opruimen.
+  for (const f of data.all.filter(x => x.status === 'unverified')) await sb.auth.mfa.unenroll({ factorId: f.id });
+  const { data: factor, error: e } = await sb.auth.mfa.enroll({ factorType: 'totp', issuer: 'Huishoudboekje', friendlyName: 'Authenticator' });
+  if (e) return show('dialogMsg', errorText(e));
+  openDialog('Inloggen in twee stappen', `<form>
+    <p>Scan deze code met een authenticator-app, zoals Google Authenticator of je wachtwoordmanager. Vul daarna de code van zes cijfers in.</p>
+    <img class="qr" alt="QR-code voor je authenticator-app">
+    <p class="muted">Op deze telefoon zelf? Kopieer deze sleutel: <code>${esc(factor.totp.secret)}</code></p>
+    <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" required></label>
+    <button class="btn">Aanzetten</button></form>`);
+  dialog.querySelector('.qr').src = factor.totp.qr_code;
+  onSubmit(dialog.querySelector('form'), async v => {
+    const { error: bad } = await sb.auth.mfa.challengeAndVerify({ factorId: factor.id, code: v.code.replace(/\s/g, '') });
+    if (bad) return show('dialogMsg', 'Die code klopt niet. Probeer de nieuwste code.');
+    dialog.close();
+    toast('Inloggen in twee stappen staat aan');
+  });
+}
+
+/* ---------- knoppen ---------- */
+const find = (table, el) => S[table].find(x => x.id === el.dataset.id);
+const goTab = tab => { S.tab = tab; render(); scrollTo(0, 0); };
+const ACTIONS = {
+  tab: el => goTab(el.dataset.tab),
+  month: el => { S.month = shiftMonth(S.month, Number(el.dataset.n)); render(); },
+  'go-month': el => { S.month = el.dataset.month; render(); },
+  'show-category': el => { Object.assign(S, { category: el.dataset.id, search: '', person: '' }); goTab('boekingen'); },
+  'new-tx': () => transactionForm(),
+  'edit-tx': el => transactionForm(find('transactions', el)),
+  'new-rec': () => recurringForm(),
+  'edit-rec': el => recurringForm(find('recurring', el)),
+  'new-cat': () => categoryForm(),
+  'edit-cat': el => categoryForm(find('categories', el)),
+  menu, export: exportCsv, password: passwordForm, mfa: mfaDialog, logout,
+  close: () => dialog.close(),
+};
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (el) ACTIONS[el.dataset.act]?.(el);
+});
+document.addEventListener('keydown', e => {
+  const el = e.target.closest?.('g[data-act]');
+  if (el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); ACTIONS[el.dataset.act](el); }
+});
+$('view').addEventListener('input', e => {
+  const key = { fSearch: 'search', fCategory: 'category', fPerson: 'person' }[e.target.id];
+  if (key) { S[key] = e.target.value; $('results').innerHTML = results(); }
+});
+
+/* ---------- start ---------- */
+if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('./sw.js');
+if (!sb) {
+  showLogin('De app is nog niet gekoppeld aan een database. Zie de handleiding in de README.');
+  $('loginForm').hidden = true;
+} else {
+  const { data } = await sb.auth.getSession();
+  if (data.session) await enter(); else showLogin();
+}
