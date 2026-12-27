@@ -116,6 +116,15 @@ fieldset{border:0;margin:0;padding:0;min-width:0}
 .seg input:focus-visible+span{outline:2px solid var(--accent)}
 input.amount{height:64px;font-size:32px;font-weight:700}
 .actions{display:grid;gap:8px;margin-top:4px}
+input[type=file]{height:auto;padding:12px}
+dialog h3{font-size:17px;margin-bottom:4px}
+dialog .list{margin-top:10px}
+.pick{gap:4px;padding:12px 14px;border-top:1px solid var(--line);font-weight:400;font-size:16px}
+.pick:first-child{border-top:0}
+.pick .row{display:flex;justify-content:space-between;gap:12px}
+.pick strong{min-width:0;overflow-wrap:anywhere;font-weight:600}
+.pick.check{grid-template-columns:24px 1fr;gap:12px;align-items:start}
+.pick input{width:24px;height:24px;margin:0;accent-color:var(--accent)}
 .stack{display:grid;gap:12px}
 .qr{width:200px;height:200px;background:#fff;padding:8px;border-radius:10px;justify-self:center}
 code{overflow-wrap:anywhere;user-select:all}

@@ -26,6 +26,16 @@ update public.transactions set amount_cents = 1300;
 select pg_temp.moet((select amount_cents = 1300 from public.transactions), 'partner wijzigt de boeking');
 select pg_temp.geweigerd($$insert into public.members values ('x@y.nl', 'X')$$, 'lid voegt lid toe');
 
+-- Dezelfde bankregel kan maar één keer geboekt worden, ook als beide leden hem importeren.
+insert into public.transactions (kind, amount_cents, category_id, date, import_key)
+  select kind, 500, id, '2026-01-02', 'bankregel' from public.categories where name = 'Boodschappen';
+select pg_temp.als(1);
+insert into public.transactions (kind, amount_cents, category_id, date, import_key)
+  select kind, 500, id, '2026-01-02', 'bankregel' from public.categories where name = 'Boodschappen'
+  on conflict (import_key) do nothing;
+select pg_temp.moet((select count(*) = 1 from public.transactions where import_key = 'bankregel'), 'bankregel dubbel geboekt');
+delete from public.transactions where import_key = 'bankregel';
+
 -- Een vreemde met een account ziet en doet niets.
 select pg_temp.als(3);
 select pg_temp.moet((select count(*) = 0 from public.members), 'vreemde ziet leden');
