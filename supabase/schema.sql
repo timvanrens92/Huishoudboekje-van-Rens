@@ -71,6 +71,8 @@ create table if not exists public.transactions (
   unique (recurring_id, date)
 );
 create index if not exists transactions_date on public.transactions (date);
+-- Kenmerk van de bankregel (een hash), zodat dezelfde regel maar één keer geboekt kan worden.
+alter table public.transactions add column if not exists import_key text unique;
 
 -- 3. Beveiliging: zonder lidmaatschap is er niets te lezen of te schrijven.
 alter table public.members      enable row level security;
