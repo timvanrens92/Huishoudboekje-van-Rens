@@ -1,0 +1,76 @@
+insert into auth.users values
+  ('00000000-0000-0000-0000-000000000001', 'Een@voorbeeld.nl'),
+  ('00000000-0000-0000-0000-000000000002', 'twee@voorbeeld.nl'),
+  ('00000000-0000-0000-0000-000000000003', 'vreemde@voorbeeld.nl');
+insert into public.members values ('een@voorbeeld.nl', 'Een'), ('twee@voorbeeld.nl', 'Twee');
+
+create function pg_temp.als(n int, aal text default 'aal1') returns void language sql as $$
+  select set_config('request.jwt.claims', json_build_object('sub', '00000000-0000-0000-0000-00000000000' || n, 'aal', aal)::text, false)
+$$;
+create function pg_temp.moet(ok boolean, wat text) returns void language plpgsql as $$
+begin if ok is not true then raise exception 'MISLUKT: %', wat; end if; end $$;
+create function pg_temp.geweigerd(q text, wat text) returns void language plpgsql as $$
+begin
+  begin execute q; exception when insufficient_privilege then return; end;
+  raise exception 'MISLUKT, niet geweigerd: %', wat;
+end $$;
+
+-- Eén lid schrijft, het andere lid ziet en wijzigt het.
+set role authenticated;
+select pg_temp.als(1);
+insert into public.transactions (kind, amount_cents, category_id, date)
+  select kind, 1250, id, '2026-01-01' from public.categories where name = 'Boodschappen';
+select pg_temp.als(2);
+select pg_temp.moet((select count(*) = 1 from public.transactions), 'partner ziet de boeking');
+update public.transactions set amount_cents = 1300;
+select pg_temp.moet((select amount_cents = 1300 from public.transactions), 'partner wijzigt de boeking');
+select pg_temp.geweigerd($$insert into public.members values ('x@y.nl', 'X')$$, 'lid voegt lid toe');
+
+-- Een vreemde met een account ziet en doet niets.
+select pg_temp.als(3);
+select pg_temp.moet((select count(*) = 0 from public.members), 'vreemde ziet leden');
+select pg_temp.moet((select count(*) = 0 from public.categories), 'vreemde ziet categorieën');
+select pg_temp.moet((select count(*) = 0 from public.transactions), 'vreemde ziet boekingen');
+select pg_temp.geweigerd($$insert into public.categories (kind, name) values ('uitgave', 'X')$$, 'vreemde schrijft');
+delete from public.transactions;
+reset role;
+select pg_temp.moet((select count(*) = 1 from public.transactions), 'vreemde verwijdert boeking');
+
+-- Zonder inloggen is alles dicht.
+select set_config('request.jwt.claims', '', false);
+set role anon;
+select pg_temp.geweigerd('select * from public.transactions', 'anoniem leest boekingen');
+select pg_temp.geweigerd('select * from public.members', 'anoniem leest leden');
+select pg_temp.geweigerd('select public.book_recurring()', 'anoniem boekt vaste posten');
+reset role;
+
+-- Inloggen in twee stappen: wachtwoord alleen is niet meer genoeg.
+insert into auth.mfa_factors values ('00000000-0000-0000-0000-000000000001', 'verified');
+set role authenticated;
+select pg_temp.als(1, 'aal1');
+select pg_temp.moet((select count(*) = 0 from public.transactions), 'zonder code toch toegang');
+select pg_temp.als(1, 'aal2');
+select pg_temp.moet((select count(*) = 1 from public.transactions), 'met code geen toegang');
+
+-- Vaste posten: elke datum één keer, en weggooien blijft weg.
+insert into public.recurring (kind, amount_cents, category_id, start_date, description)
+  select kind, 90000, id, (date_trunc('month', now() at time zone 'Europe/Amsterdam') - interval '2 months')::date, 'Huur'
+  from public.categories where name = 'Wonen';
+select pg_temp.moet(public.book_recurring() = 3, 'drie maanden geboekt');
+select pg_temp.moet(public.book_recurring() = 0, 'tweede keer niets');
+delete from public.transactions where description = 'Huur'
+  and date < (date_trunc('month', now() at time zone 'Europe/Amsterdam'))::date;
+select pg_temp.moet(public.book_recurring() = 0, 'weggegooid blijft weg');
+select pg_temp.moet((select count(*) = 1 from public.transactions where description = 'Huur'), 'één huur over');
+reset role;
+
+-- Maandeinde en vierwekelijks rekenen net als in src/lib.js.
+insert into public.recurring (id, kind, amount_cents, category_id, start_date, end_date)
+  select '00000000-0000-0000-0000-0000000000aa', kind, 1, id, '2026-01-31', '2026-04-30' from public.categories where name = 'Wonen';
+insert into public.recurring (id, kind, amount_cents, category_id, start_date, end_date, every, unit)
+  select '00000000-0000-0000-0000-0000000000bb', kind, 1, id, '2025-10-05', '2025-11-30', 4, 'week' from public.categories where name = 'Wonen';
+select public.book_recurring();
+select pg_temp.moet((select array_agg(date order by date) = '{2026-01-31,2026-02-28,2026-03-31,2026-04-30}'::date[]
+  from public.transactions where recurring_id = '00000000-0000-0000-0000-0000000000aa'), 'maandeinde');
+select pg_temp.moet((select array_agg(date order by date) = '{2025-10-05,2025-11-02,2025-11-30}'::date[]
+  from public.transactions where recurring_id = '00000000-0000-0000-0000-0000000000bb'), 'vier weken');

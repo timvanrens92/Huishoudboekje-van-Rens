@@ -1,3 +1,64 @@
 # Huishoudboekje
 
-Gedeeld huishoudboekje.
+Een gedeeld huishoudboekje voor twee, op de telefoon en de computer.
+
+- **Overzicht**: wat er deze maand in en uit ging, wat er over is na de vaste lasten die nog komen, en de laatste zes maanden.
+- **Boekingen**: uitgaven en inkomsten toevoegen, zoeken en filteren op categorie of persoon.
+- **Vast**: huur, abonnementen en salaris worden op hun datum vanzelf geboekt (per week, 4 weken, maand, kwartaal, half jaar of jaar).
+- **Budget**: een bedrag per maand per categorie, met een balk die laat zien hoeveel er nog is.
+- Jullie zien elkaars wijzigingen live, en je kunt alles downloaden voor Excel.
+
+De app is een statische webapp (Vite). Inloggen en gegevens lopen via een eigen **Supabase**-database.
+
+## Hoe jullie gegevens beschermd zijn
+
+- In deze repository staan geen gegevens, e-mailadressen of geheime sleutels.
+- De database geeft alleen gegevens aan de e-mailadressen in de tabel `members`. Dat dwingt de database zelf af, niet alleen de app. `tests/beveiliging.sql` controleert het bij elke wijziging.
+- Je kunt **inloggen in twee stappen** aanzetten (Menu). Daarna geeft de database zonder code niets meer vrij, ook niet aan iemand die je wachtwoord heeft.
+- Verkeer gaat over HTTPS, en Supabase versleutelt de opslag. Je kiest zelf een datacentrum in de EU.
+- De app laadt niets van andere partijen en mag alleen met jullie eigen database praten.
+- Wie bij het Supabase-account kan, kan de gegevens lezen. Zet daar dus ook inloggen in twee stappen aan.
+
+## Online zetten (eenmalig)
+
+### 1. Supabase-project
+Maak op <https://supabase.com> een nieuw project met een sterk databasewachtwoord en regio **Central EU (Frankfurt)**. Gebruik een apart project, dus niet dat van een andere app. Een gratis account heeft plaats voor twee actieve projecten.
+
+### 2. Database
+Supabase → **SQL Editor** → **New query**:
+1. Plak `supabase/schema.sql` en klik **Run**.
+2. Plak `supabase/leden.voorbeeld.sql`, vul jullie eigen e-mailadressen en namen in en klik **Run**.
+
+### 3. Accounts
+1. **Authentication → Sign In / Providers**: zet **Allow new users to sign up** uit.
+2. **Authentication → Users → Add user → Create new user**: maak twee accounts met de e-mailadressen uit stap 2. Vink **Auto Confirm User** aan. Kies voor elk een eigen, lang wachtwoord.
+
+### 4. GitHub Pages
+Dit werkt gratis bij een openbare repository. Voor een privérepository is GitHub Pro nodig, of een andere host (zie hieronder).
+1. **Settings → Pages → Source**: **GitHub Actions**.
+2. **Settings → Secrets and variables → Actions → Variables**, twee keer **New repository variable**:
+   - `SUPABASE_URL`: de Project URL, zoals `https://abc.supabase.co`
+   - `SUPABASE_KEY`: de **publishable key** (`sb_publishable_…`). Die mag openbaar zijn. Gebruik nooit de *secret* key.
+3. **Actions → Testen en publiceren → Run workflow**.
+
+**Andere host** (Netlify, Cloudflare Pages): koppel de repository, met bouwopdracht `npm run build`, map `dist` en de variabelen `VITE_SUPABASE_URL` en `VITE_SUPABASE_KEY`.
+
+### 5. Op de telefoon
+- **Android**: open de link in Chrome → drie puntjes → **Toevoegen aan startscherm**.
+- **iPhone**: open de link in Safari → deel-icoon → **Zet op beginscherm**.
+
+Log in en zet via het menu **Inloggen in twee stappen** aan, allebei op je eigen telefoon.
+
+## Goed om te weten
+- **Reservekopie**: gratis Supabase-projecten hebben geen automatische back-ups. Gebruik af en toe **Alles downloaden voor Excel** in het menu.
+- **Pauze**: een gratis project wordt gepauzeerd als het een week nauwelijks gebruikt is. In het Supabase-dashboard zet je het met één klik weer aan.
+- **Telefoon met codes kwijt**: verwijder in Supabase → SQL Editor de koppeling met `delete from auth.mfa_factors where user_id = (select id from auth.users where email = 'jij@voorbeeld.nl');` en stel het opnieuw in.
+
+## Ontwikkelen
+```bash
+npm install
+cp .env.example .env.local   # vul je Supabase-gegevens in
+npm run dev
+npm test                     # rekenwerk
+npm run test:db              # schema en beveiliging, op een lokale PostgreSQL (PGHOST, PGUSER, PGPASSWORD)
+```
