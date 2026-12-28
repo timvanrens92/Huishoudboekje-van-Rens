@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseAmount, shiftMonth, occurrencesBetween, perMonth, totals, toCsv } from '../src/lib.js';
+import { parseAmount, shiftMonth, occurrencesBetween, perMonth, totals, forecast, toCsv } from '../src/lib.js';
 
 test('bedragen lezen', () => {
   for (const [s, c] of [['12,50', 1250], ['12,5', 1250], ['12.50', 1250], ['1.234,56', 123456], ['1.234', 123400],
@@ -26,6 +26,24 @@ test('vaste posten', () => {
 test('totalen', () => {
   assert.deepEqual(totals([{ kind: 'inkomst', amount_cents: 500 }, { kind: 'uitgave', amount_cents: 700 }]),
     { inkomst: 500, uitgave: 700, over: -200 });
+});
+
+test('voorspelling', () => {
+  const tx = (date, amount_cents, category_id = 'eten', extra = {}) => ({ kind: 'uitgave', date, amount_cents, category_id, ...extra });
+  const salaris = { kind: 'inkomst', amount_cents: 300000, category_id: 'salaris', every: 1, unit: 'month', start_date: '2026-10-25' };
+  const jaarpremie = { kind: 'uitgave', amount_cents: 12000, category_id: 'zorg', every: 12, unit: 'month', start_date: '2026-02-01' };
+  const { basis, months } = forecast([
+    tx('2026-09-20', 99999), // begint halverwege de maand: telt niet mee
+    tx('2026-10-05', 40000), tx('2026-11-05', 20000), tx('2026-12-02', 10000), tx('2026-12-03', 5000, 'kleding'),
+    { ...salaris, date: '2026-11-25', recurring_id: 1 },
+    { ...salaris, date: '2026-10-25' }, // geïmporteerd, zonder koppeling met de vaste post
+  ], [salaris, jaarpremie], '2026-12-10', 3);
+  assert.deepEqual(basis, ['2026-10', '2026-11']);
+  assert.deepEqual(months.map(m => [m.month, m.inkomst, m.uitgave]),
+    [['2026-12', 300000, 35000], ['2027-01', 300000, 30000], ['2027-02', 300000, 42000]]);
+  assert.deepEqual(forecast([], [], '2026-12-10', 1), { basis: [], months: [{ month: '2026-12', rows: [], inkomst: 0, uitgave: 0, over: 0 }] });
+  // Meer uitgegeven dan gemiddeld: dan telt het echte bedrag.
+  assert.equal(forecast([tx('2026-11-01', 1000), tx('2026-12-01', 2500)], [], '2026-12-10', 1).months[0].uitgave, 2500);
 });
 
 test('csv', () => {

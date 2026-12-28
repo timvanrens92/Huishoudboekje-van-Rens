@@ -4,7 +4,7 @@ import './style.css';
 import { createClient } from '@supabase/supabase-js';
 import {
   parseAmount, formatAmount, formatRound, amountInput, isoDate, monthOf, shiftMonth,
-  occurrencesBetween, perMonth, totals, byCategory, toCsv,
+  occurrencesBetween, perMonth, totals, byCategory, forecast, toCsv,
 } from './lib.js';
 import { decode, readBankFile, addKeys, uniqueRows, prepare } from './import.js';
 import { pdfPages, readRaboPdf } from './rabopdf.js';
@@ -17,7 +17,7 @@ const TABLES = ['categories', 'recurring', 'transactions'];
 const today = () => isoDate(new Date());
 const emptyState = () => ({
   user: null, members: [], categories: [], recurring: [], transactions: [],
-  tab: 'overzicht', month: monthOf(today()), search: '', category: '', person: '',
+  tab: 'overzicht', month: monthOf(today()), ahead: shiftMonth(monthOf(today()), 1), search: '', category: '', person: '',
 });
 let S = emptyState();
 let channel = null;
@@ -167,7 +167,7 @@ const signed = t => (t.kind === 'inkomst' ? `<span class="num plus">+ ${formatAm
 /* ---------- schermen ---------- */
 function render() {
   if (!S.user) return;
-  const title = { vast: 'Vaste posten', budget: 'Budget per maand' }[S.tab];
+  const title = { voorspelling: 'Voorspelling', vast: 'Vaste posten', budget: 'Budget per maand' }[S.tab];
   $('monthTitle').textContent = title ?? monthLabel(S.month);
   document.querySelector('.month').classList.toggle('plain', !!title);
   document.querySelector('.fab').hidden = !!title;
@@ -202,28 +202,27 @@ function meter(c, spent) {
   </button>`;
 }
 
-function chart() {
-  const months = Array.from({ length: 6 }, (_, i) => shiftMonth(S.month, i - 5));
-  const data = months.map(m => ({ m, ...totals(inMonth(m)) }));
+/** Staven voor inkomsten en uitgaven; `data` is een lijst van { m, inkomst, uitgave, over }. */
+function chart(title, data, selected, act) {
   const max = Math.max(...data.flatMap(d => [d.inkomst, d.uitgave]));
   if (!max) return '';
   const power = 10 ** Math.floor(Math.log10(max));
   const top = [1, 2, 3, 4, 5, 6, 8, 10].map(n => n * power).find(n => n >= max);
-  const W = 400, H = 210, L = 54, B = 180, T = 14, band = (W - L) / 6, bw = 17;
+  const W = 400, H = 210, L = 54, B = 180, T = 14, band = (W - L) / data.length, bw = 17;
   const y = v => B - (v / top) * (B - T);
   const bar = (x, v, cls) => {
     const h = B - y(v), r = Math.min(4, h);
     return h > 0 ? `<path class="${cls}" d="M${x} ${B}V${y(v) + r}q0 ${-r} ${r} ${-r}h${bw - 2 * r}q${r} 0 ${r} ${r}V${B}z"/>` : '';
   };
   return `<section>
-    <h2>Laatste zes maanden</h2>
+    <h2>${title}</h2>
     <div class="legend"><span class="key k-in">Inkomsten</span><span class="key k-out">Uitgaven</span></div>
     <svg class="chart" viewBox="0 0 ${W} ${H}" role="group" aria-label="Inkomsten en uitgaven per maand">
       ${[0, top / 2, top].map(v => `<path class="grid" d="M${L} ${y(v)}H${W}"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${formatRound(v)}</text>`).join('')}
       ${data.map((d, i) => {
         const x = L + band * i, c = x + band / 2;
         const label = `${monthLabel(d.m)}: ${formatAmount(d.inkomst)} in, ${formatAmount(d.uitgave)} uit`;
-        return `<g class="${d.m === S.month ? 'now' : ''}" tabindex="0" role="button" data-act="go-month" data-month="${d.m}" aria-label="${label}">
+        return `<g class="${d.m === selected ? 'now' : ''}" tabindex="0" role="button" data-act="${act}" data-month="${d.m}" aria-label="${label}">
           <title>${label}</title>${bar(c - bw - 1, d.inkomst, 'in')}${bar(c + 1, d.uitgave, 'out')}
           <text x="${c}" y="${H - 8}" text-anchor="middle">${monthLabel(d.m, { month: 'short' })}</text>
           <rect class="hit" x="${x}" y="0" width="${band}" height="${H}" rx="8"/></g>`;
@@ -250,6 +249,7 @@ const VIEWS = {
         expect = `<p class="expect">Er komt deze maand nog ${formatAmount(c.uitgave)} aan vaste lasten${c.inkomst ? ` en ${formatAmount(c.inkomst)} aan inkomsten` : ''}. Daarna is er <b class="num">${formatAmount(t.over + c.over)}</b> over.</p>`;
       }
     }
+    const data = Array.from({ length: 6 }, (_, i) => shiftMonth(S.month, i - 5)).map(m => ({ m, ...totals(inMonth(m)) }));
     const rows = S.categories
       .filter(c => c.kind === 'uitgave' && (spent.get(c.id) || (c.budget_cents && !c.archived)))
       .sort((a, b) => (spent.get(b.id) || 0) - (spent.get(a.id) || 0) || byName(a, b));
@@ -262,7 +262,7 @@ const VIEWS = {
       <section><div class="head"><h2>Waar het heen ging</h2><button class="link" data-act="tab" data-tab="budget">Budget instellen</button></div>
         ${rows.length ? `<div>${rows.map(c => meter(c, spent.get(c.id) || 0)).join('')}</div>`
           : '<p class="empty">Nog geen uitgaven deze maand. Voeg er een toe met de plusknop.</p>'}
-      </section>${chart()}`;
+      </section>${chart('Laatste zes maanden', data, S.month, 'go-month')}`;
   },
 
   boekingen() {
@@ -273,6 +273,35 @@ const VIEWS = {
         <select id="fCategory" aria-label="Categorie">${options([['', 'Alle categorieën'], ...[...S.categories].sort(byName).map(c => [c.id, c.kind === 'inkomst' ? `${c.name} (inkomst)` : c.name])], S.category)}</select>
         <select id="fPerson" aria-label="Van wie">${options([['', 'Iedereen'], ...S.members.map(m => [m.email, m.name]), ['samen', 'Samen']], S.person)}</select>
       </div></section><section id="results">${results()}</section>`;
+  },
+
+  voorspelling() {
+    const { basis, months } = forecast(S.transactions, S.recurring, today());
+    if (!months.some(m => m.rows.length)) {
+      return `<section><p class="empty">Er is nog niets om mee te rekenen. Voeg je vaste posten toe of importeer je bankafschriften, dan zie je hier wat je de komende maanden kunt verwachten.</p>
+        <button class="btn" data-act="new-rec">Vaste post toevoegen</button>
+        <button class="btn ghost" data-act="import">Importeren van je bank</button></section>`;
+    }
+    const x = months.find(m => m.month === S.ahead) ?? months[0]; // de app kan over een maandgrens open blijven staan
+    const short = m => monthLabel(m, { month: 'short', year: 'numeric' });
+    const why = basis.length
+      ? `Je vaste posten, plus wat je verder gemiddeld uitgaf en ontving in ${basis.length === 1 ? monthLabel(basis[0]) : `${basis.length} maanden (${short(basis[0])} t/m ${short(basis.at(-1))})`}.`
+      : 'Dit zijn alleen je vaste posten en wat al geboekt is. Zodra er een hele maand aan andere boekingen in staat, tellen die ook mee.';
+    const block = (kind, title) => {
+      const list = x.rows.filter(r => r.kind === kind).sort((a, b) => b.amount_cents - a.amount_cents);
+      return list.length ? `<section><div class="head"><h2>${title}</h2><span class="muted num">${formatAmount(x[kind])}</span></div>
+        <div class="list">${list.map(r => `<div class="item"><span><strong>${esc(categoryName(r.category_id))}</strong>
+          <span class="muted">${[r.fixed && `${formatAmount(r.fixed)} vast`, r.loose && `${formatAmount(r.loose)} geschat`].filter(Boolean).join(', ')}</span></span>${signed(r)}</div>`).join('')}</div></section>` : '';
+    };
+    return `<section>
+        <div class="hero"><span class="muted">Verwacht ${x.over < 0 ? 'tekort' : 'over'} in ${monthLabel(x.month)}</span><b>${formatAmount(Math.abs(x.over))}</b></div>
+        <div class="flow"><span><span class="key k-in">Inkomsten</span><b class="num">${formatAmount(x.inkomst)}</b></span>
+          <span><span class="key k-out">Uitgaven</span><b class="num">${formatAmount(x.uitgave)}</b></span></div>
+        <p class="expect">${why}</p>
+      </section>
+      ${chart('Komende maanden', months.map(m => ({ m: m.month, ...m })), x.month, 'go-ahead')}
+      <p class="muted">Tik op een maand om te zien waar het bedrag uit bestaat.</p>
+      ${block('uitgave', 'Verwachte uitgaven')}${block('inkomst', 'Verwachte inkomsten')}`;
   },
 
   vast() {
@@ -598,6 +627,7 @@ const ACTIONS = {
   tab: el => goTab(el.dataset.tab),
   month: el => { S.month = shiftMonth(S.month, Number(el.dataset.n)); render(); },
   'go-month': el => { S.month = el.dataset.month; render(); },
+  'go-ahead': el => { S.ahead = el.dataset.month; render(); },
   'show-category': el => { Object.assign(S, { category: el.dataset.id, search: '', person: '' }); goTab('boekingen'); },
   'new-tx': () => transactionForm(),
   'edit-tx': el => transactionForm(find('transactions', el)),

@@ -65,6 +65,51 @@ export function byCategory(transactions) {
   return m;
 }
 
+/**
+ * Verwachting voor deze maand en de maanden erna.
+ * Vaste posten tellen op hun eigen datum; de rest is het gemiddelde per categorie van
+ * hooguit zes afgelopen maanden. Wat al geboekt is, gaat van dat gemiddelde af.
+ */
+export function forecast(transactions, recurring, today, count = 6) {
+  const now = monthOf(today);
+  const key = x => `${x.kind}|${x.category_id}`;
+  // Een geïmporteerde betaling die precies op een vaste post lijkt, telt anders dubbel mee.
+  const fixedKeys = new Set(recurring.map(r => `${key(r)}|${r.amount_cents}`));
+  const isFixed = t => !!t.recurring_id || fixedKeys.has(`${key(t)}|${t.amount_cents}`);
+  const loose = transactions.filter(t => !isFixed(t));
+
+  // Maanden zonder losse boekingen zijn waarschijnlijk niet bijgehouden en tellen niet mee.
+  const used = new Set(loose.map(t => monthOf(t.date)));
+  let basis = Array.from({ length: 6 }, (_, i) => shiftMonth(now, i - 6)).filter(m => used.has(m));
+  // De eerste maand telt alleen mee als die ongeveer vanaf het begin is bijgehouden.
+  const first = loose.reduce((d, t) => (t.date < d ? t.date : d), '9999');
+  if (basis.length > 1 && basis[0] === monthOf(first) && Number(first.slice(8)) > 7) basis = basis.slice(1);
+
+  const past = new Map();
+  for (const t of loose) if (basis.includes(monthOf(t.date))) past.set(key(t), (past.get(key(t)) || 0) + t.amount_cents);
+
+  const months = Array.from({ length: count }, (_, i) => {
+    const month = shiftMonth(now, i);
+    const rows = new Map();
+    const row = x => {
+      if (!rows.has(key(x))) rows.set(key(x), { kind: x.kind, category_id: x.category_id, fixed: 0, loose: 0 });
+      return rows.get(key(x));
+    };
+    for (const t of transactions) if (monthOf(t.date) === month) row(t)[isFixed(t) ? 'fixed' : 'loose'] += t.amount_cents;
+    for (const r of recurring) {
+      for (const d of occurrencesBetween(r, today, `${month}-31`)) if (monthOf(d) === month) row(r).fixed += r.amount_cents;
+    }
+    for (const [k, sum] of past) {
+      const [kind, category_id] = k.split('|');
+      const x = row({ kind, category_id });
+      x.loose = Math.max(x.loose, Math.round(sum / basis.length));
+    }
+    const list = [...rows.values()].map(x => ({ ...x, amount_cents: x.fixed + x.loose }));
+    return { month, rows: list, ...totals(list) };
+  });
+  return { basis, months };
+}
+
 /** CSV voor Excel in het Nederlands: puntkomma's, komma als decimaalteken. */
 export function toCsv(transactions, categoryName, memberName) {
   const cell = v => {
