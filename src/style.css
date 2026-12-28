@@ -50,7 +50,7 @@ input:focus,select:focus{border-color:var(--accent);outline:1px solid var(--acce
 .icon{width:44px;height:44px;display:grid;place-items:center;border:0;background:none;border-radius:50%}
 .icon svg{width:24px;height:24px}
 nav{position:fixed;inset:auto 0 0;z-index:2;display:flex;justify-content:center;background:var(--surface);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
-nav button{flex:1;max-width:170px;height:var(--nav);display:grid;place-content:center;justify-items:center;gap:2px;border:0;background:none;color:var(--muted);font-size:12px;font-weight:600}
+nav button{flex:1 1 auto;min-width:0;padding:0 2px;max-width:170px;height:var(--nav);display:grid;place-content:center;justify-items:center;gap:2px;border:0;background:none;color:var(--muted);font-size:12px;font-weight:600}
 nav svg{width:23px;height:23px}
 nav [aria-current]{color:var(--accent)}
 .fab{position:fixed;z-index:2;right:max(18px,calc(50vw - 324px));bottom:calc(var(--nav) + 18px + env(safe-area-inset-bottom));width:60px;height:60px;border:0;border-radius:18px;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;box-shadow:0 6px 18px rgb(0 0 0/.22)}
