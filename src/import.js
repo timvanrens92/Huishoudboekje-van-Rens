@@ -37,7 +37,7 @@ function isoDay(s) {
 }
 
 /** Eén bankregel in de vorm van de app; null als datum, bedrag, munt of rekening niet klopt. */
-function toRow({ account, other, name, text, date, amount, currency, ref }) {
+function toRow({ account, other, name, text, date, amount, currency, ref, bankCategory = '' }) {
   const [, sign, digits] = /^([+-]?)(.*)$/.exec(clean(amount));
   const amount_cents = parseAmount(digits);
   const day = isoDay(date);
@@ -46,8 +46,11 @@ function toRow({ account, other, name, text, date, amount, currency, ref }) {
     account: iban(account), other: iban(other), date: day, amount_cents,
     kind: sign === '-' ? 'uitgave' : 'inkomst',
     // Bij pinnen staat de winkel vaak alleen in de omschrijving, met achter ">" de plaats en het tijdstip.
-    description: (clean(name) || clean(text).split(' >')[0] || 'Onbekend').slice(0, 200),
+    // "CCV*" en dergelijke is de betaaldienst, niet de winkel.
+    description: (clean(name) || clean(text).split(' >')[0].replace(/^[A-Z]{3,6}\s?\*\s?/i, '') || 'Onbekend').slice(0, 200),
     ref: clean(ref),
+    reversal: /^(storno|terugboeking)\b/i.test(clean(text)), // een incasso die is teruggedraaid
+    bankCategory: clean(bankCategory),
   };
 }
 
@@ -66,9 +69,9 @@ function readRabobank(text) {
   });
 }
 
-// RegioBank, ASN en SNS delen één indeling met 19 vaste kolommen en meestal zonder kopregel:
+// RegioBank, ASN en SNS delen één indeling met 19 of 20 vaste kolommen en meestal zonder kopregel:
 // 0 boekdatum, 1 rekening, 2 tegenrekening, 3 naam, 4-6 adres, 7 munt saldo, 8 saldo vooraf, 9 munt,
-// 10 bedrag, 11 journaaldatum, 12 valutadatum, 13-14 codes, 15 volgnummer, 16 kenmerk, 17 omschrijving, 18 afschrift.
+// 10 bedrag, 11 journaaldatum, 12 valutadatum, 13-14 codes, 15 volgnummer, 16 kenmerk, 17 omschrijving, 18 afschrift, 19 categorie (nieuw).
 const REGIO_ROW = /^"?\d\d-\d\d-\d{4}"?([,;])"?[A-Z]{2}\d\d[A-Z]{4}\d{10}\b/;
 function readRegiobank(text, sep) {
   // De omschrijving staat tussen enkele aanhalingstekens en kan komma's en regeleinden bevatten.
@@ -84,9 +87,10 @@ function readRegiobank(text, sep) {
     let n = 0;
     while (n + 18 < c.length && !(currency(c[7 + n]) && currency(c[9 + n]))) n++;
     if (n + 18 >= c.length) return null;
+    const tail = c.slice(17 + n).join(sep);
+    const [, text, bankCategory] = /^\s*'(.*)'\s*[,;]\s*\d*\s*(?:[,;]\s*'?(.*?)'?\s*)?$/s.exec(tail) ?? [, c[17 + n], c[19 + n]];
     return toRow({
-      account: c[1], other: c[2], name: c.slice(3, 4 + n).join(', '),
-      text: c.slice(17 + n, -1).join(sep).replace(/^\s*'|'\s*$/g, ''),
+      account: c[1], other: c[2], name: c.slice(3, 4 + n).join(', '), text, bankCategory,
       date: c[0], amount: c[10 + n], currency: c[9 + n],
       ref: clean(c[15 + n]) && `${clean(c[11 + n])}/${clean(c[15 + n])}`,
     });
@@ -138,27 +142,36 @@ export const payee = s => clean(s).toLowerCase().replace(/[^\p{L}\s]+/gu, ' ').r
 // De eerste treffer telt: abonnementen eerst, want "Disney Plus" is geen supermarkt.
 const HINTS = [
   ['Abonnementen', /(?<!\p{L})(netflix|spotify|disney|videoland|kpn|ziggo|vodafone|odido|t mobile|simyo|youfone|delta|npo plus|hbo|apple com bill)(?!\p{L})/u],
-  ['Boodschappen', /(?<!\p{L})(albert heijn|ah to go|jumbo|lidl|aldi|plus|dirk|coop|vomar|dekamarkt|hoogvliet|nettorama|picnic|spar|ekoplaza|poiesz|jan linders|boni|kruidvat|etos)(?!\p{L})/u],
-  ['Energie en water', /(?<!\p{L})(vattenfall|essent|eneco|greenchoice|budget energie|engie|vandebron|frank energie|tibber|vitens|evides|brabant water|waternet|pwn|dunea|wml|oasen)(?!\p{L})/u],
+  ['Boodschappen', /(?<!\p{L})(albert heijn|ah to go|jumbo|lidl|aldi|plus|dirk|coop|vomar|dekamarkt|hoogvliet|nettorama|picnic|spar|ekoplaza|poiesz|jan linders|boni|kruidvat|etos|bakkerij|bakker|slagerij|versmarkt)(?!\p{L})/u],
+  ['Energie en water', /(?<!\p{L})(vattenfall|essent|eneco|energiedirect|waterleiding|greenchoice|budget energie|engie|vandebron|frank energie|tibber|vitens|evides|brabant water|waternet|pwn|dunea|wml|oasen)(?!\p{L})/u],
   ['Verzekeringen', /(?<!\p{L})(verzekering(en)?|verzekeraar|centraal beheer|nationale nederlanden|interpolis|univ[eé]|ohra|fbto|inshared|aegon|dela|monuta|allianz)(?!\p{L})/u],
   ['Zorg', /(?<!\p{L})(zilveren kruis|vgz|cz|menzis|zorg en zekerheid|dsw|onvz|a s r zorg|apotheek|tandarts(en)?|huisarts(en)?|ziekenhuis|fysio(therapie)?|infomedics)(?!\p{L})/u],
   ['Vervoer', /(?<!\p{L})(shell|bp|esso|total ?energies|tinq|tango|texaco|q ?park|parkmobile|easypark|yellowbrick|ns|ns groep|ov chipkaart|ovpay|arriva|anwb|fastned)(?!\p{L})/u],
   ['Kleding', /(?<!\p{L})(zeeman|h m|c a|zalando|wibra|primark|wehkamp|vanharen|van haren|zara)(?!\p{L})/u],
   ['Uit en vrije tijd', /(?<!\p{L})(restaurant|caf[eé]|mcdonalds|mcdonald s|thuisbezorgd|uber eats|path[eé]|bioscoop|efteling|cafetaria)(?!\p{L})/u],
-  ['Wonen', /(?<!\p{L})(huur|hypotheek|hypotheken|woningstichting|woningcorporatie|gamma|praxis|karwei|hornbach|ikea)(?!\p{L})/u],
+  ['Wonen', /(?<!\p{L})(huur|hypotheek|hypotheken|woningstichting|woningcorporatie|gamma|praxis|karwei|hornbach|ikea|waterschap|bsgw)(?!\p{L})/u],
   ['Toeslagen', /(?<!\p{L})(belastingdienst|toeslagen|svb|sociale verzekeringsbank)(?!\p{L})/u],
   ['Salaris', /(?<!\p{L})(salaris|loon)(?!\p{L})/u],
 ];
+
+// Zo noemt RegioBank het in de laatste kolom, en zo heet het hier. 'Salaris' ontbreekt met opzet:
+// dat plakt de bank ook op geld dat je van je eigen rekening overmaakt.
+const BANK_CATEGORIES = {
+  'eten & drinken': 'Uit en vrije tijd', 'gas water & licht': 'Energie en water', 'huur & hypotheek': 'Wonen',
+  'internet tv & bellen': 'Abonnementen', bankkosten: 'Overig', salaris: null, overig: null,
+};
 
 const days = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
 
 /**
  * Verdeelt bankregels in: al geïmporteerd, waarschijnlijk al geboekt (vaste post of zelf ingevoerd), en nieuw.
  * Nieuwe regels zijn gegroepeerd per tegenpartij, zodat je per winkel één categorie kiest.
+ * `ownAccounts` zijn de rekeningnummers van het huishouden; geld daartussen is geen inkomen of uitgave.
  */
-export function prepare(rows, transactions, categories) {
+export function prepare(rows, transactions, categories, ownAccounts = []) {
   const known = new Set(transactions.map(t => t.import_key).filter(Boolean));
   const own = new Set(rows.map(r => r.account));
+  const ours = new Set([...own, ...ownAccounts.filter(Boolean).map(iban)]);
   const fresh = rows.filter(r => !known.has(r.import_key)).sort((a, b) => a.date.localeCompare(b.date));
 
   // Zelf ingevoerd of vast, of al uit de andere bestandssoort (PDF of CSV) gehaald: die hebben een andere sleutel.
@@ -167,6 +180,15 @@ export function prepare(rows, transactions, categories) {
   const mayMatch = (t, r) => !t.import_key
     || (isPdf(t.import_key) !== isPdf(r.import_key) && sameName(t.description, r.description));
   const open = new Set(transactions);
+
+  // Een teruggedraaide incasso en de incasso zelf heffen elkaar op, als ze allebei nog niet geboekt zijn.
+  const cancelled = new Set();
+  for (const back of fresh.filter(r => r.reversal && r.kind === 'inkomst')) {
+    const first = fresh.findLast(r => r.kind === 'uitgave' && !cancelled.has(r) && r.amount_cents === back.amount_cents
+      && r.account === back.account && r.other === back.other && sameName(r.description, back.description)
+      && r.date <= back.date && days(r.date, back.date) <= 70);
+    if (first) cancelled.add(first).add(back);
+  }
   const matches = [];
   const groups = new Map();
   const learned = new Map();
@@ -177,8 +199,8 @@ export function prepare(rows, transactions, categories) {
   const named = (kind, name) => [...active.values()].find(c => c.kind === kind && c.name === name)?.id;
 
   for (const r of fresh) {
-    const transfer = own.has(r.other) && r.other !== r.account;
-    const match = !transfer && [...open]
+    const skip = ours.has(r.other) && r.other !== r.account ? 'transfer' : cancelled.has(r) ? 'cancelled' : '';
+    const match = !skip && [...open]
       .filter(t => t.kind === r.kind && t.amount_cents === r.amount_cents && days(t.date, r.date) <= (t.recurring_id ? 5 : 3) && mayMatch(t, r))
       .sort((a, b) => days(a.date, r.date) - days(b.date, r.date))[0];
     if (match) {
@@ -187,20 +209,21 @@ export function prepare(rows, transactions, categories) {
       continue;
     }
     const name = payee(r.description);
-    const id = `${r.kind}|${transfer}|${name}`;
+    const id = `${r.kind}|${skip}|${name}`;
     if (!groups.has(id)) {
       const before = learned.get(`${r.kind}|${name}`);
-      const sure = active.has(before) ? before
-        : HINTS.map(([c, re]) => re.test(name) && named(r.kind, c)).find(Boolean);
+      const label = r.bankCategory?.toLowerCase();
+      const fromBank = label && named(r.kind, label in BANK_CATEGORIES ? BANK_CATEGORIES[label] : r.bankCategory);
+      const sure = active.has(before) ? before : fromBank || HINTS.map(([c, re]) => re.test(name) && named(r.kind, c)).find(Boolean);
       groups.set(id, {
-        name: r.description, kind: r.kind, transfer, rows: [],
+        name: r.description, kind: r.kind, skip, rows: [],
         category_id: sure || named(r.kind, 'Overig') || '', sure: !!sure,
       });
     }
     groups.get(id).rows.push(r);
   }
   // Wat nog een keuze nodig heeft staat bovenaan.
-  const rank = g => (g.transfer ? 2 : g.sure ? 1 : 0);
+  const rank = g => (g.skip ? 2 : g.sure ? 1 : 0);
   return {
     accounts: [...own], known: rows.length - fresh.length, matches,
     groups: [...groups.values()].sort((a, b) => rank(a) - rank(b) || b.rows.length - a.rows.length || a.name.localeCompare(b.name, 'nl')),

@@ -20,7 +20,7 @@ test('Rabobank', () => {
     rabo(1, '2026-12-01', '-1.012,50', 'Bakker ""De Korst"", Utrecht'), rabo(2, '2026-12-02', '+2500,00', 'Werkgever'),
     rabo(3, 'kapot', '-1,00', 'x')));
   assert.equal(bad, 1);
-  assert.deepEqual(rows[0], { account: RABO, other: '', date: '2026-12-01', amount_cents: 101250, kind: 'uitgave', description: 'Bakker "De Korst", Utrecht', ref: '1' });
+  assert.deepEqual(rows[0], { account: RABO, other: '', date: '2026-12-01', amount_cents: 101250, kind: 'uitgave', description: 'Bakker "De Korst", Utrecht', ref: '1', reversal: false, bankCategory: '' });
   assert.equal(rows[1].kind, 'inkomst');
   assert.equal(rows[1].amount_cents, 250000);
 });
@@ -76,7 +76,31 @@ test('voorbereiden', async () => {
   ], cats);
   assert.equal(p.known, 1);
   assert.deepEqual(p.matches.map(m => m.transaction.id), [1]);
-  assert.deepEqual(p.groups.map(g => [g.name, g.rows.length, g.category_id, g.transfer]), [
-    ['ALBERT HEIJN 1521', 2, 'b', false], ['Winkeltje', 1, 'k', false], ['T', 1, 'o', true], ['T', 1, 'i', true]]);
+  assert.deepEqual(p.groups.map(g => [g.name, g.rows.length, g.category_id, g.skip]), [
+    ['ALBERT HEIJN 1521', 2, 'b', ''], ['Winkeltje', 1, 'k', ''], ['T', 1, 'o', 'transfer'], ['T', 1, 'i', 'transfer']]);
   assert.equal(payee('ALBERT HEIJN 1521'), payee('Albert Heijn 8810'));
+});
+
+test('RegioBank met categoriekolom', async () => {
+  const line = (nr, date, amount, name, other, text, category) => `${regio(nr, date, amount, name, other, text)},'${category}'`;
+  const EIGEN = 'NL55RABO0111222333', VERZ = 'NL66ABNA0444555666';
+  const { rows, bad } = readBankFile(file(
+    line(1, '01-12-2026', '-4.00', '', '', 'Kosten gebruik, betaalrekening', 'Bankkosten'),
+    line(2, '02-12-2026', '-9.00', '', '', 'CCV*Eetcafe Voorbeeld >DORP 2.12.2026', 'Eten & drinken'),
+    line(3, '03-12-2026', '-80.00', 'Polis NV', VERZ, 'Europese incasso: premie', 'Verzekeringen'),
+    line(4, '09-12-2026', '80.00', 'Polis NV', VERZ, 'Storno Europese incasso Reden: AM04', 'Verzekeringen'),
+    line(5, '10-12-2026', '-80.00', 'Polis NV', VERZ, 'Europese incasso: premie', 'Verzekeringen'),
+    line(6, '11-12-2026', '750.00', 'E Voorbeeld', EIGEN, 'overboeking', 'Salaris')));
+  assert.equal(bad, 0);
+  assert.equal(rows[0].description, 'Kosten gebruik, betaalrekening');
+  assert.equal(rows[1].description, 'Eetcafe Voorbeeld');
+  const keyed = await addKeys(rows);
+  const all = [...cats, { id: 'v', kind: 'uitgave', name: 'Verzekeringen' }, { id: 'u', kind: 'uitgave', name: 'Uit en vrije tijd' }, { id: 's', kind: 'inkomst', name: 'Salaris' }];
+  const view = own => prepare(keyed, [], all, own).groups.map(g => [g.name, g.kind, g.rows.length, g.category_id, g.sure, g.skip]);
+  const rest = [['Eetcafe Voorbeeld', 'uitgave', 1, 'u', true, ''], ['Kosten gebruik, betaalrekening', 'uitgave', 1, 'o', true, ''],
+    ['Polis NV', 'uitgave', 1, 'v', true, '']];
+  const cancelled = [['Polis NV', 'uitgave', 1, 'v', true, 'cancelled'], ['Polis NV', 'inkomst', 1, 'i', false, 'cancelled']];
+  assert.deepEqual(view(['nl55 rabo 0111 2223 33', null]), [...rest, ['E Voorbeeld', 'inkomst', 1, 'i', false, 'transfer'], ...cancelled]);
+  // Onbekende rekening: wel tonen, maar niet als salaris en bovenaan om te kiezen.
+  assert.deepEqual(view([]), [['E Voorbeeld', 'inkomst', 1, 'i', false, ''], ...rest, ...cancelled]);
 });

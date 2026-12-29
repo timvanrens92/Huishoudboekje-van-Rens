@@ -506,7 +506,7 @@ function importDialog() {
       } catch (e) { return show('dialogMsg', `${file.name}: ${e.message}`); }
     }
     try { await loadData(); } catch (e) { return show('dialogMsg', errorText(e)); }
-    importPreview(prepare(uniqueRows(rows), S.transactions, S.categories), bad);
+    importPreview(prepare(uniqueRows(rows), S.transactions, S.categories, (S.accounts ?? []).map(a => a.iban)), bad);
   });
 }
 
@@ -523,10 +523,10 @@ function importPreview({ accounts, known, matches, groups }, bad) {
     S.members.map(m => `<option value="${esc(m.email)}">${esc(m.name)}</option>`).join('')}</select></label>`).join('');
   const sum = rows => ({ kind: rows[0].kind, amount_cents: rows.reduce((n, r) => n + r.amount_cents, 0) });
   const groupRow = (g, i) => `<label class="pick"><span class="row"><strong>${esc(g.name)}</strong>${signed(sum(g.rows))}</span>
-    <span class="muted">${g.rows.length === 1 ? shortDate(g.rows[0].date) : `${g.rows.length} keer`}${g.transfer ? ', tussen eigen rekeningen' : ''}</span>
+    <span class="muted">${g.rows.length === 1 ? shortDate(g.rows[0].date) : `${g.rows.length} keer`}${{ transfer: ', tussen eigen rekeningen', cancelled: ', incasso die is teruggeboekt' }[g.skip] ?? ''}</span>
     <select name="group-${i}" required>${g.category_id ? '' : '<option value="">Kies…</option>'}
-      <option value="skip"${g.transfer ? ' selected' : ''}>Niet importeren</option>
-      ${S.categories.filter(c => c.kind === g.kind && !c.archived).sort(byName).map(c => `<option value="${c.id}"${!g.transfer && c.id === g.category_id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}
+      <option value="skip"${g.skip ? ' selected' : ''}>Niet importeren</option>
+      ${S.categories.filter(c => c.kind === g.kind && !c.archived).sort(byName).map(c => `<option value="${c.id}"${!g.skip && c.id === g.category_id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}
     </select></label>`;
   const matchRow = ({ row, transaction: t }, i) => `<label class="pick check"><input type="checkbox" name="match-${i}" checked>
     <span><span class="row"><strong>${esc(row.description)}</strong>${signed(row)}</span>
