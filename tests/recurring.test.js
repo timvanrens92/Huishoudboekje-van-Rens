@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findRecurring } from '../src/recurring.js';
+import { findRecurring, priceChanges, newAmounts } from '../src/recurring.js';
 import { forecast } from '../src/lib.js';
 import { prepare } from '../src/import.js';
 
@@ -76,4 +76,22 @@ test('voorspelling telt een iets ander bedrag niet dubbel', () => {
   const vast = { kind: 'uitgave', amount_cents: 5000, category_id: 'Verzekeringen', description: 'Verzekeraar', every: 1, unit: 'month', start_date: '2026-11-03' };
   const { months } = forecast([tx('2026-11-03', 'Verzekeraar', 4800, 'Verzekeringen'), tx('2026-11-04', 'Losse winkel', 100)], [vast], '2026-12-31', 2);
   assert.equal(months[1].uitgave, 5100);
+});
+
+test('gestegen en gedaald', () => {
+  const r = { id: 'r', kind: 'uitgave', description: 'Verzekeraar', amount_cents: 5200 };
+  const linked = (date, cents, extra) => ({ ...tx(date, 'Verzekeraar', cents), recurring_id: 'r', ...extra });
+  const list = [linked('2026-11-03', 5200), tx('2026-09-03', 'Verzekeraar', 5000), linked('2026-10-03', 5000),
+    linked('2027-01-03', 5100), linked('2027-02-03', 5200, { import_key: null })]; // de laatste boekte de app zelf
+  assert.deepEqual(priceChanges(r, list, [r]), [{ date: '2027-01-03', amount_cents: 5100, before: 5200 }, { date: '2026-11-03', amount_cents: 5200, before: 5000 }]);
+  // Losse boekingen tellen niet als ze bij twee posten kunnen horen.
+  assert.deepEqual(priceChanges(r, list.slice(0, 2), [r, { ...r, id: 's', amount_cents: 5000 }]), []);
+});
+
+test('nieuw bedrag na import', () => {
+  const r = { id: 'r', amount_cents: 5000 };
+  const link = (date, cents, booked = 5000, import_key = null) => ({ row: { date, amount_cents: cents }, transaction: { recurring_id: 'r', amount_cents: booked, import_key } });
+  assert.deepEqual(newAmounts([link('2026-12-03', 5200), link('2026-11-03', 5100)], [r]), [['r', 5200]]);
+  assert.deepEqual(newAmounts([link('2026-12-03', 5000)], [r]), []);
+  assert.deepEqual(newAmounts([link('2026-12-03', 5200)], [{ ...r, amount_cents: 5500 }]), []); // zelf al aangepast
 });

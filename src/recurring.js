@@ -118,3 +118,29 @@ export function findRecurring(transactions, recurring, categories, ignored = new
   }
   return found.sort((a, b) => b.sure - a.sure || b.values.amount_cents - a.values.amount_cents);
 }
+
+/**
+ * Wanneer een vaste post duurder of goedkoper werd, nieuwste eerst. Alleen bankregels tellen,
+ * want wat de app zelf vooruit boekt heeft nog het oude bedrag.
+ */
+export function priceChanges(r, transactions, recurring) {
+  // Een boeking zonder koppeling telt mee als er maar één vaste post bij kan horen.
+  const mine = t => (t.recurring_id ? t.recurring_id === r.id
+    : looksLike(r, t) && recurring.filter(x => looksLike(x, t)).length === 1);
+  const list = transactions.filter(t => t.import_key && mine(t)).sort((a, b) => a.date.localeCompare(b.date));
+  return list.flatMap((t, i) => (i && t.amount_cents !== list[i - 1].amount_cents
+    ? [{ date: t.date, amount_cents: t.amount_cents, before: list[i - 1].amount_cents }] : [])).reverse();
+}
+
+/**
+ * Nieuwe bedragen voor vaste posten na een import. `linked` zijn de bankregels met de boeking die er al stond.
+ * Heb je het bedrag intussen zelf aangepast, dan blijft jouw bedrag staan.
+ */
+export function newAmounts(linked, recurring) {
+  const out = new Map();
+  for (const { row, transaction: t } of [...linked].sort((a, b) => a.row.date.localeCompare(b.row.date))) {
+    const r = recurring.find(x => x.id === t.recurring_id);
+    if (r && !t.import_key && t.amount_cents === r.amount_cents) out.set(r.id, row.amount_cents);
+  }
+  return [...out].filter(([id, cents]) => recurring.find(r => r.id === id).amount_cents !== cents);
+}

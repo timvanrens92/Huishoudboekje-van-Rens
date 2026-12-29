@@ -8,7 +8,7 @@ import {
 } from './lib.js';
 import { prepareTransfers, historyOf, paidAfter } from './transfers.js';
 import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports, suggestedCategories } from './import.js';
-import { findRecurring } from './recurring.js';
+import { findRecurring, priceChanges, newAmounts } from './recurring.js';
 import { pdfPages, readRaboPdf } from './rabopdf.js';
 
 const URL_ = import.meta.env.VITE_SUPABASE_URL;
@@ -164,6 +164,12 @@ const PERIODS = [
   ['3-month', 'Elk kwartaal'], ['6-month', 'Elk half jaar'], ['12-month', 'Elk jaar'],
 ];
 const periodName = r => PERIODS.find(p => p[0] === `${r.every}-${r.unit}`)?.[1] ?? '';
+/** "Gestegen met € 2,00 (4%) op 3 dec 2026, was € 50,00"; duurder is rood, meer inkomen groen. */
+function changeText(kind, { date, amount_cents, before }) {
+  const up = amount_cents > before, diff = Math.abs(amount_cents - before);
+  const percent = (diff / before * 100).toLocaleString('nl-NL', { maximumFractionDigits: diff / before < 0.1 ? 1 : 0 });
+  return `<span class="change ${up === (kind === 'inkomst') ? 'plus' : 'over-text'}">${up ? 'Gestegen' : 'Gedaald'} met ${formatAmount(diff)} (${percent}%) op ${shortDate(date)}, was ${formatAmount(before)}</span>`;
+}
 const signed = t => (t.kind === 'inkomst' ? `<span class="num plus">+ ${formatAmount(t.amount_cents)}</span>` : `<span class="num">${formatAmount(t.amount_cents)}</span>`);
 
 const KINDS = [['betaal', 'Betaalrekening', 'Betalen'], ['spaar', 'Spaarrekening', 'Sparen'], ['schuld', 'Hypotheek of lening', 'Hypotheek en leningen']];
@@ -368,8 +374,10 @@ const VIEWS = {
       return list.length ? `<section><div class="head"><h2>${title}</h2><span class="muted num">${formatAmount(sum[kind])} per maand</span></div>
         <div class="list">${list.map(r => {
           const next = occurrencesBetween(r, today(), '9999')[0];
+          const change = priceChanges(r, S.transactions, S.recurring)[0];
+          const recent = change && change.date > `${shiftMonth(monthOf(today()), -12)}-01`;
           return `<button class="item" data-act="edit-rec" data-id="${r.id}"><span><strong>${esc(r.description || categoryName(r.category_id))}</strong>
-            <span class="muted">${periodName(r)}, ${next ? `volgende ${shortDate(next)}` : 'gestopt'}</span></span>${signed(r)}</button>`;
+            <span class="muted">${periodName(r)}, ${next ? `volgende ${shortDate(next)}` : 'gestopt'}</span>${recent ? changeText(kind, change) : ''}</span>${signed(r)}</button>`;
         }).join('')}</div></section>` : '';
     };
     const found = foundRecurring();
@@ -478,6 +486,7 @@ function transactionForm(row) {
 function recurringForm(row) {
   const kind = row?.kind ?? 'uitgave';
   const period = row ? `${row.every}-${row.unit}` : '1-month';
+  const changes = row ? priceChanges(row, S.transactions, S.recurring).slice(0, 12) : [];
   editForm({
     title: row ? 'Vaste post aanpassen' : 'Nieuwe vaste post', table: 'recurring', row,
     fields: `${kindField(kind)}${amountField(row?.amount_cents)}
@@ -487,7 +496,8 @@ function recurringForm(row) {
       <label>Eerste keer <input name="start_date" type="date" value="${row?.start_date ?? today()}" required></label>
       <label>Stopt op (mag leeg) <input name="end_date" type="date" value="${row?.end_date ?? ''}"></label></div>
       ${personField(row?.paid_by)}
-      <p class="muted">${row ? 'Een nieuw bedrag geldt voor volgende boekingen. Wat al geboekt is, blijft staan.' : 'Ligt de eerste keer in het verleden, dan worden de boekingen vanaf die datum aangevuld.'}</p>`,
+      <p class="muted">${row ? 'Een nieuw bedrag geldt voor volgende boekingen. Wat al geboekt is, blijft staan.' : 'Ligt de eerste keer in het verleden, dan worden de boekingen vanaf die datum aangevuld.'}</p>
+      ${changes.length ? `<div><h3>Veranderingen in het bedrag</h3>${changes.map(c => changeText(row.kind, c)).join('')}</div>` : ''}`,
     values(v) {
       const amount_cents = parseAmount(v.amount);
       if (!amount_cents) return BAD_AMOUNT;
@@ -809,6 +819,7 @@ function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
         const rows = await run(sb.from('transactions').update({ amount_cents: row.amount_cents, import_key: row.import_key, import_id, import_linked: true }).eq('id', transaction.id).is('import_key', null).select());
         rows.forEach(r => put('transactions', r));
       }
+      for (const [id, amount_cents] of newAmounts(link, S.recurring)) await save('recurring', id, { amount_cents });
       for (const { id, key, value } of moved.links) await save('transfers', id, { [key]: value });
       const transfers = moved.groups.flatMap((g, i) => {
         const pot = v[`transfer-${i}`];
