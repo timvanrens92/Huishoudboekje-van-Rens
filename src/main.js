@@ -6,8 +6,8 @@ import {
   parseAmount, parseBalance, parseIban, formatAmount, formatRound, amountInput, isoDate, monthOf, shiftMonth,
   occurrencesBetween, perMonth, totals, byCategory, forecast, accountBalance, balancesAhead, toCsv,
 } from './lib.js';
-import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports } from './import.js';
 import { prepareTransfers, historyOf, paidAfter } from './transfers.js';
+import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports, suggestedCategories } from './import.js';
 import { pdfPages, readRaboPdf } from './rabopdf.js';
 
 const URL_ = import.meta.env.VITE_SUPABASE_URL;
@@ -699,7 +699,9 @@ function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
     S.members.map(m => `<option value="${esc(m.email)}">${esc(m.name)}</option>`).join('')}</select></label>`).join('');
   const sum = rows => ({ kind: rows[0].kind, amount_cents: rows.reduce((n, r) => n + r.amount_cents, 0) });
   const NEW = 'new:'; // categorie die pas bij het importeren wordt aangemaakt
-  const fresh = kind => [...new Set(groups.filter(g => g.kind === kind && !g.skip && g.new_category).map(g => g.new_category))].map(n => ({ id: NEW + n, name: `${n} (nieuw)` }));
+  const fresh = kind => [...new Set([...groups.filter(g => g.kind === kind && !g.skip && g.new_category).map(g => g.new_category), ...suggestedCategories(kind)])]
+    .filter(n => !S.categories.some(c => c.kind === kind && c.name.toLowerCase() === n.toLowerCase()))
+    .map(n => ({ id: NEW + n, name: `${n} (nieuw)` }));
   const choices = Object.fromEntries(['uitgave', 'inkomst'].map(kind => [kind, [...S.categories.filter(c => c.kind === kind && !c.archived), ...fresh(kind)].sort(byName)]));
   const chosen = g => g.category_id || (g.new_category ? NEW + g.new_category : '');
   const groupRow = (g, i) => `<label class="pick"><span class="row"><strong>${esc(g.name)}</strong>${signed(sum(g.rows))}</span>

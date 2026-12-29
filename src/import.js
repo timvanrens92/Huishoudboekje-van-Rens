@@ -148,38 +148,73 @@ export const uniqueRows = rows => [...new Map(rows.map(r => [r.import_key, r])).
 /** "Albert Heijn 1521" en "ALBERT HEIJN 8810" zijn dezelfde winkel. */
 export const payee = s => clean(s).toLowerCase().replace(/[^\p{L}\s]+/gu, ' ').replace(/\s+/g, ' ').trim() || clean(s).toLowerCase();
 
-// Eerste gok voor winkels en bedrijven die je nog niet eerder hebt ingedeeld.
-// De eerste treffer telt: abonnementen eerst, want "Disney Plus" is geen supermarkt.
+// Eerste gok voor winkels en bedrijven die je nog niet eerder hebt ingedeeld. De eerste treffer telt:
+// abonnementen eerst, want "Disney Plus" is geen supermarkt. Een sterretje staat voor de rest van een woord.
 const HINTS = [
-  ['Abonnementen', /(?<!\p{L})(netflix|spotify|disney|videoland|kpn|ziggo|vodafone|odido|t mobile|simyo|youfone|delta|npo plus|hbo|apple com bill)(?!\p{L})/u],
-  ['Boodschappen', /(?<!\p{L})(albert heijn|ah to go|jumbo|lidl|aldi|plus|dirk|coop|vomar|dekamarkt|hoogvliet|nettorama|picnic|spar|ekoplaza|poiesz|jan linders|boni|kruidvat|etos|bakkerij|bakker|slagerij|versmarkt)(?!\p{L})/u],
-  ['Energie en water', /(?<!\p{L})(vattenfall|essent|eneco|energiedirect|waterleiding|greenchoice|budget energie|engie|vandebron|frank energie|tibber|vitens|evides|brabant water|waternet|pwn|dunea|wml|oasen)(?!\p{L})/u],
-  ['Verzekeringen', /(?<!\p{L})(verzekering(en)?|verzekeraar|centraal beheer|nationale nederlanden|interpolis|univ[eé]|ohra|fbto|inshared|aegon|dela|monuta|allianz)(?!\p{L})/u],
-  ['Zorg', /(?<!\p{L})(zilveren kruis|vgz|cz|menzis|zorg en zekerheid|dsw|onvz|a s r zorg|apotheek|tandarts(en)?|huisarts(en)?|ziekenhuis|fysio(therapie)?|infomedics)(?!\p{L})/u],
-  ['Vervoer', /(?<!\p{L})(shell|bp|esso|total ?energies|tinq|tango|texaco|q ?park|parkmobile|easypark|yellowbrick|ns|ns groep|ov chipkaart|ovpay|arriva|anwb|fastned)(?!\p{L})/u],
-  ['Kleding', /(?<!\p{L})(zeeman|h m|c a|zalando|wibra|primark|wehkamp|vanharen|van haren|zara)(?!\p{L})/u],
-  ['Uit en vrije tijd', /(?<!\p{L})(restaurant|caf[eé]|mcdonalds|mcdonald s|thuisbezorgd|uber eats|path[eé]|bioscoop|efteling|cafetaria)(?!\p{L})/u],
-  ['Wonen', /(?<!\p{L})(huur|hypotheek|hypotheken|woningstichting|woningcorporatie|gamma|praxis|karwei|hornbach|ikea|waterschap|bsgw)(?!\p{L})/u],
-  ['Toeslagen', /(?<!\p{L})(belastingdienst|toeslagen|svb|sociale verzekeringsbank)(?!\p{L})/u],
-  ['Salaris', /(?<!\p{L})(salaris|loon)(?!\p{L})/u],
-];
+  ['Abonnementen', 'netflix, spotify, disney, videoland, npo plus, hbo, viaplay, apple com bill, youtube, storytel, dpg media, mediahuis, de limburger'],
+  ['Internet en telefoon', 'kpn, ziggo, vodafone, odido, t mobile, simyo, youfone, delta fiber, lebara, ben nederland, hollandsnieuwe'],
+  ['Toeslagen', 'toeslagen, svb, sociale verzekeringsbank'],
+  ['Belastingen en heffingen', 'belastingdienst, belastingsamenwerking*, bsgw, gblt, waterschap*, gemeente, gemeentebelasting*, cjib, cocensus, munitax, sabewa'],
+  ['Zorg', 'zilveren kruis, vgz, cz, menzis, zorg en zekerheid, dsw, onvz, a s r zorg, *apotheek*, *tandarts*, mondzorg, orthodont*, *huisarts*, *ziekenhuis*, fysio*, infomedics, famed, opticien*, specsavers, pearle, hans anders'],
+  ['Verzekeringen', '*verzekering*, verzekeraar, centraal beheer, nationale nederlanden, interpolis, univé, unive, ohra, fbto, inshared, aegon, dela, monuta, allianz'],
+  ['Boodschappen', 'albert heijn, ah, ah to go, jumbo, lidl, aldi, plus, dirk, coop, vomar, dekamarkt, hoogvliet, nettorama, picnic, spar, ekoplaza, poiesz, jan linders, boni, crisp, *bakkerij*, bakker, slagerij*, groenteboer, versmarkt, kaashandel'],
+  ['Eten en drinken', '*restaurant*, *café*, *cafe*, eetcafe, mcdonald*, burger king, kfc, domino*, new york pizza, thuisbezorgd*, uber eats, cafetaria, snackbar, frituur, lunchroom, ijssalon, pizzeria, starbucks, la place, sushi*, kiosk'],
+  ['Energie en water', 'vattenfall, essent, eneco, energiedirect, *waterleiding*, greenchoice, budget energie, engie, vandebron, frank energie, tibber, vitens, evides, brabant water, waternet, pwn, dunea, wml, oasen, enexis, stedin, liander'],
+  ['Vervoer', 'q park, qpark, parkmobile, easypark, yellowbrick, parkeer*, parkeren, parking, park, ns, ns groep, ov chipkaart, ovpay, translink, arriva, connexxion, gvb, ret, htm, uber, swapfiets, fietsenwinkel'],
+  ['Auto en brandstof', 'shell, bp, esso, total energies, totalenergies, tinq, tango, texaco, tamoil, firezone, gulf, avia, fastned, allego, *garage*, autobedrijf, kwikfit, euromaster, profile, carwash, autowas*, rdw, anwb'],
+  ['Sport en hobby', 'sportschool, basic fit, fitness*, zwembad*, decathlon, intersport, voetbal*, tennis*, hockey*, sportvereniging*, muziekschool, zwemschool, dansschool'],
+  ['Kinderen en school', 'kinderopvang, kinderdagverblijf, bso, peuterspeelzaal, basisschool, *school, *college, prenatal, baby dump, intertoys, bibliotheek, duo'],
+  ['Kleding', 'zeeman, h m, c a, zalando, wibra, primark, wehkamp, vanharen, van haren, zara, only, we fashion, jack jones, scapino, bristol, terstal, shoeby, vinted'],
+  ['Kapper en verzorging', '*kapper*, kapsalon, hairstyl*, barbershop, kruidvat, etos, trekpleister, douglas, rituals, ici paris*, schoonheidssalon, huidtherap*, huidzorg'],
+  ['Huis en tuin', 'gamma, praxis, karwei, hornbach, hubo, ikea, jysk, leen bakker, kwantum, action, blokker, xenos, big bazar, welkoop, intratuin, groenrijk, tuincentrum, boerenbond, casa, coolblue, mediamarkt, media markt'],
+  ['Huisdieren', '*dierenarts*, dierenkliniek, pets place, jumper, zooplus, ranzijn'],
+  ['Online winkelen', 'bol, bol com, amazon*, aliexpress, temu, shein, marktplaats*'],
+  ['Uit en vrije tijd', 'pathé, pathe, vue, *bioscoop*, kinepolis, efteling, toverland, dierentuin, zooparc, museum*, theater*, ticketmaster, ticketswap, speeltuin'],
+  ['Vakantie', 'booking, booking com, airbnb, tui, corendon, sunweb, transavia, klm, ryanair, center parcs, landal, roompot, camping*, *hotel*, d reizen, vrijuit, eliza was here'],
+  ['Cadeaus', 'bloemen*, bloemist*, greetz, hallmark, fleurop, boekhandel*, bruna, primera'],
+  ['Goede doelen', 'kwf*, rode kruis, unicef, artsen zonder grenzen, greenpeace, wwf, hartstichting, collecte*, whydonate, geef nl'],
+  ['Contant geld', 'geldmaat, geldautomaat, geldopname'],
+  ['Bankkosten', 'kosten gebruik betaalrekening'],
+  ['Wonen', 'huur, hypotheek, hypotheken, *woningstichting*, woningcorporatie, woonstichting, wonen limburg'],
+].map(([name, words]) => [name, matcher(words)]);
+// Zegt de naam niets, dan soms de omschrijving wel. Hier alleen woorden die niets anders kunnen betekenen.
+const TEXT_HINTS = [
+  ['Belastingen en heffingen', 'gemeentelijke belasting*, gemeentebelasting*, waterschapsbelasting, motorrijtuigenbelasting, onroerendezaakbelasting'],
+  ['Kinderen en school', 'ouderbijdrage, schoolfoto*, schoolgeld, schoolreis*, kinderopvang'],
+  ['Verzekeringen', 'verzekeringspremie, pakketpremie'], ['Sport en hobby', 'contributie'],
+  ['Wonen', 'huur, hypotheek'], ['Contant geld', 'geldopname, geldautomaat'], ['Bankkosten', 'rabo directpakket, rabo totaalpakket'],
+].map(([name, words]) => [name, matcher(words)]);
+
+function matcher(words) {
+  const one = w => (w.startsWith('*') ? '' : '(?<!\\p{L})') + w.replaceAll('*', '') + (w.endsWith('*') ? '' : '(?!\\p{L})');
+  return new RegExp(words.split(', ').map(one).join('|'), 'u');
+}
 
 // Zo noemt RegioBank het in de laatste kolom, en zo heet het hier. 'Salaris' ontbreekt met opzet:
 // dat plakt de bank ook op geld dat je van je eigen rekening overmaakt.
 const BANK_CATEGORIES = {
-  'eten & drinken': 'Uit en vrije tijd', 'gas water & licht': 'Energie en water', 'huur & hypotheek': 'Wonen',
-  'internet tv & bellen': 'Abonnementen', salaris: null, overig: null,
+  'eten & drinken': 'Eten en drinken', 'gas water & licht': 'Energie en water', 'huur & hypotheek': 'Wonen',
+  'internet tv & bellen': 'Internet en telefoon', salaris: null, overig: null,
 };
+
+/** Alles waaruit je bij het importeren kunt kiezen, ook wat nog niet bestaat. */
+export const suggestedCategories = kind => (kind === 'inkomst'
+  ? ['Salaris', 'Toeslagen', 'Teruggaven', 'Cadeaus', 'Rente', 'Verkoop', 'Overig']
+  : [...HINTS.map(([name]) => name).filter(n => n !== 'Toeslagen'), 'Sparen', 'Overig']);
 
 /** Naam van de categorie die bij een bankregel past, ook als die categorie nog niet bestaat; null als het gissen is. */
 function suggest(r) {
   if (r.kind === 'inkomst' && /(?<!\p{L})(salaris|loon)(?!\p{L})/iu.test(r.text)) return 'Salaris';
   const label = r.bankCategory?.toLowerCase();
-  const fromBank = label in BANK_CATEGORIES ? BANK_CATEGORIES[label] : r.bankCategory;
-  const name = fromBank || HINTS.find(([, re]) => re.test(payee(r.description)))?.[0] || null;
+  const find = (list, text) => list.find(([, re]) => re.test(payee(text)))?.[0];
+  // Bekende namen gaan voor, zodat een winkel bij elke bank in dezelfde categorie komt.
+  const name = find(HINTS, r.description) || (label in BANK_CATEGORIES ? BANK_CATEGORIES[label] : r.bankCategory)
+    || find(TEXT_HINTS, r.text) || null;
+  if (r.kind === 'uitgave') return name === 'Toeslagen' ? 'Belastingen en heffingen' : name === 'Salaris' ? null : name;
+  if (/(?<!\p{L})(marktplaats|vinted)(?!\p{L})/iu.test(r.description)) return 'Verkoop';
+  if (/belastingdienst/i.test(r.description)) return 'Toeslagen';
   // Geld terug van een winkel of energiebedrijf is geen inkomstensoort op zich.
-  if (r.kind === 'inkomst') return name && !['Salaris', 'Toeslagen'].includes(name) ? 'Teruggaven' : name;
-  return ['Salaris', 'Toeslagen'].includes(name) ? null : name;
+  return name && name !== 'Toeslagen' ? 'Teruggaven' : name;
 }
 
 const days = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
