@@ -36,21 +36,31 @@ function isoDay(s) {
   return /^\d{4}-\d\d-\d\d$/.test(iso) && !Number.isNaN(Date.parse(iso)) ? iso : null;
 }
 
+/** "-12,34" of "+0,00" → centen met teken; null als het geen bedrag is. */
+function signedCents(s) {
+  const [, sign, digits] = /^([+-]?)(.*)$/.exec(clean(s));
+  const n = /^0+([.,]0+)?$/.test(digits) ? 0 : parseAmount(digits);
+  return n && sign === '-' ? -n : n;
+}
+
 /** Eén bankregel in de vorm van de app; null als datum, bedrag, munt of rekening niet klopt. */
-function toRow({ account, other, name, text, date, amount, currency, ref, bankCategory = '' }) {
-  const [, sign, digits] = /^([+-]?)(.*)$/.exec(clean(amount));
-  const amount_cents = parseAmount(digits);
+function toRow({ account, other, name, text, date, amount, currency, ref, bankCategory = '', before, after }) {
+  const change = signedCents(amount);
+  const amount_cents = Math.abs(change);
+  const [b, a] = [signedCents(before), signedCents(after)];
   const day = isoDay(date);
   if (!amount_cents || !day || !iban(account) || clean(currency) !== 'EUR') return null;
   return {
     account: iban(account), other: iban(other), date: day, amount_cents,
-    kind: sign === '-' ? 'uitgave' : 'inkomst',
+    kind: change < 0 ? 'uitgave' : 'inkomst',
     // Bij pinnen staat de winkel vaak alleen in de omschrijving, met achter ">" de plaats en het tijdstip.
     // "CCV*" en dergelijke is de betaaldienst, niet de winkel.
     description: (clean(name) || clean(text).split(' >')[0].replace(/^[A-Z]{3,6}\s?\*\s?/i, '') || 'Onbekend').slice(0, 200),
     ref: clean(ref),
     reversal: /^(storno|terugboeking)\b/i.test(clean(text)), // een incasso die is teruggedraaid
     bankCategory: clean(bankCategory),
+    // Saldo voor en na deze regel, om te zien of er regels ontbreken; de bank geeft er één van de twee.
+    saldo: b !== null ? [b, b + change] : a !== null ? [a - change, a] : null,
   };
 }
 
@@ -64,7 +74,7 @@ function readRabobank(text) {
     return toRow({
       account: get('iban/bban'), other: get('tegenrekening iban/bban'), name: get('naam tegenpartij'),
       text: ['omschrijving-1', 'omschrijving-2', 'omschrijving-3'].map(get).join(' '),
-      date: get('datum'), amount: get('bedrag'), currency: get('munt'), ref: get('volgnr').replace(/^0+/, ''),
+      date: get('datum'), amount: get('bedrag'), currency: get('munt'), after: get('saldo na trn'), ref: get('volgnr').replace(/^0+/, ''),
     });
   });
 }
@@ -91,7 +101,7 @@ function readRegiobank(text, sep) {
     const [, text, bankCategory] = /^\s*'(.*)'\s*[,;]\s*\d*\s*(?:[,;]\s*'?(.*?)'?\s*)?$/s.exec(tail) ?? [, c[17 + n], c[19 + n]];
     return toRow({
       account: c[1], other: c[2], name: c.slice(3, 4 + n).join(', '), text, bankCategory,
-      date: c[0], amount: c[10 + n], currency: c[9 + n],
+      date: c[0], amount: c[10 + n], currency: c[9 + n], before: c[8 + n],
       ref: clean(c[15 + n]) && `${clean(c[11 + n])}/${clean(c[15 + n])}`,
     });
   });
@@ -228,4 +238,47 @@ export function prepare(rows, transactions, categories, ownAccounts = []) {
     accounts: [...own], known: rows.length - fresh.length, matches,
     groups: [...groups.values()].sort((a, b) => rank(a) - rank(b) || b.rows.length - a.rows.length || a.name.localeCompare(b.name, 'nl')),
   };
+}
+
+/** Redenen om te twijfelen of dit het goede bestand is. */
+export function warnings(rows, today, ownAccounts = []) {
+  const out = [];
+  const ours = new Set(ownAccounts.filter(Boolean).map(iban));
+  for (const account of new Set(rows.map(r => r.account))) {
+    const mine = rows.filter(r => r.account === account);
+    const end = account.slice(-4);
+    if (ours.size && !ours.has(account)) out.push(`Rekening op ${end} staat niet bij jullie rekeningen.`);
+    const dates = mine.map(r => r.date).sort();
+    if (dates.at(-1) > today) out.push(`Rekening op ${end} heeft transacties in de toekomst.`);
+    else if (days(dates.at(-1), today) > 100) out.push(`De nieuwste transactie van rekening op ${end} is meer dan drie maanden oud.`);
+    // Elk eindsaldo is het beginsaldo van een andere regel, op de eerste en laatste na. De volgorde maakt niet uit.
+    const count = new Map();
+    for (const { saldo } of mine) {
+      if (!saldo) continue;
+      count.set(saldo[0], (count.get(saldo[0]) || 0) + 1);
+      count.set(saldo[1], (count.get(saldo[1]) || 0) - 1);
+    }
+    if ([...count.values()].filter(n => n > 0).reduce((n, x) => n + x, 0) > 1) {
+      out.push(`Het saldo van rekening op ${end} loopt niet door. Er ontbreken misschien transacties.`);
+    }
+  }
+  return out;
+}
+
+/** Eerdere imports, nieuwste eerst, om er een ongedaan te kunnen maken. */
+export function pastImports(transactions) {
+  const all = new Map();
+  for (const t of transactions) {
+    if (!t.import_id) continue;
+    if (!all.has(t.import_id)) all.set(t.import_id, { id: t.import_id, at: '', from: t.date, until: t.date, added: [], linked: 0 });
+    const i = all.get(t.import_id);
+    if (t.import_linked) { i.linked++; continue; }
+    i.added.push(t);
+    if (t.created_at > i.at) i.at = t.created_at;
+  }
+  for (const i of all.values()) {
+    const dates = i.added.map(t => t.date).sort();
+    if (dates.length) [i.from, i.until] = [dates[0], dates.at(-1)];
+  }
+  return [...all.values()].sort((a, b) => b.at.localeCompare(a.at));
 }
