@@ -11,6 +11,30 @@ function potInText(text, pots) {
   return pots.filter(p => line.includes(` ${payee(p.name)} `)).sort((a, b) => b.name.length - a.name.length)[0]?.id;
 }
 
+const MONTH = /(?<!\p{L})(jan(uari)?|feb(ruari)?|maart|mrt|apr(il)?|mei|juni?|juli?|aug(ustus)?|sept?(ember)?|okt(ober)?|nov(ember)?|dec(ember)?)(?!\p{L})/gu;
+/** Omschrijving zonder cijfers en maandnamen, zodat "kapper december" en "kapper januari 2027" hetzelfde zijn. */
+const label = text => (/\p{L}/u.test(text) ? payee(text).replace(MONTH, ' ').replace(/\s+/g, ' ').trim() : '');
+
+/**
+ * Het potje dat je eerder bij zo'n overboeking koos; `before` zijn alleen overboekingen met een potje.
+ * De laatste maand telt, zodat een verbeterde keuze wint. Zijn er dan nog meer potjes mogelijk, dan is het gissen.
+ */
+function learnedPot(t, before, side) {
+  const name = label(t.description);
+  const same = before.filter(o => label(o.description) === name);
+  const day = d => +d.slice(8);
+  const gap = o => { const n = Math.abs(day(o.date) - day(t.date)); return Math.min(n, 31 - n); };
+  const latest = list => {
+    const month = list.map(o => o.date.slice(0, 7)).sort().at(-1);
+    const found = new Set(list.filter(o => o.date.slice(0, 7) === month).map(o => o[side]));
+    return found.size === 1 ? [...found][0] : '';
+  };
+  const amount = same.filter(o => o.amount_cents === t.amount_cents);
+  // Zonder omschrijving zegt alleen hetzelfde bedrag rond dezelfde dag van de maand genoeg.
+  if (!name) return latest(amount.filter(o => gap(o) <= 4));
+  return latest(amount) || latest(amount.filter(o => gap(o) <= 4)) || (amount.length ? '' : latest(same));
+}
+
 /**
  * Haalt uit bankregels de overboekingen tussen eigen rekeningen; `rest` zijn de regels die gewoon geboekt worden.
  * Staat dezelfde overboeking in het bestand van beide rekeningen, dan wordt het er één.
@@ -51,10 +75,8 @@ export function prepareTransfers(rows, accounts, transfers, transactions) {
     const pots = side ? potsOf(t[side]) : [];
     let pot_id = '';
     if (side) {
-      // Dezelfde omschrijving ging eerder steeds naar hetzelfde potje.
-      const before = new Set(transfers.filter(o => payee(o.description) === payee(t.description)
-        && top(o.from_id) === t.from_id && top(o.to_id) === t.to_id).map(o => o[side]));
-      pot_id = potInText(search, pots) ?? (before.size === 1 && pots.some(p => before.has(p.id)) ? [...before][0] : '');
+      pot_id = learnedPot(t, transfers.filter(o => top(o.from_id) === t.from_id && top(o.to_id) === t.to_id && pots.some(p => p.id === o[side])), side)
+        || potInText(search, pots) || '';
     }
     // Zonder bekend potje staat elke overboeking apart, want ze kunnen naar verschillende potjes gaan.
     const id = [t.from_id, t.to_id, payee(t.description), pot_id || (side && groups.size)].join('|');
