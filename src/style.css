@@ -99,6 +99,10 @@ th:first-child,td:first-child{text-align:left}
 .item>span:first-child{min-width:0;overflow-wrap:anywhere}
 .item strong{display:block;font-weight:600}
 .item .num{font-weight:650}
+.item.pot{min-height:46px;padding-left:30px}
+.item.pot .num{font-weight:500}
+form.balances label{grid-template-columns:1fr 9.5em;align-items:center;gap:12px}
+form.balances input{text-align:right}
 .plus{color:var(--accent)}
 .empty{padding:22px 0;color:var(--muted)}
 

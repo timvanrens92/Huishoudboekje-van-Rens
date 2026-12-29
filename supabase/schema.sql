@@ -74,15 +74,30 @@ create index if not exists transactions_date on public.transactions (date);
 -- Kenmerk van de bankregel (een hash), zodat dezelfde regel maar één keer geboekt kan worden.
 alter table public.transactions add column if not exists import_key text unique;
 
+-- Rekeningen, met de potjes erbinnen. Het saldo vul je zelf in; balance_date is de dag waarop het klopte.
+create table if not exists public.accounts (
+  id            uuid primary key default gen_random_uuid(),
+  parent_id     uuid references public.accounts (id) on delete cascade,
+  kind          text not null check (kind in ('betaal', 'spaar', 'schuld', 'potje')),
+  bank          text not null default '' check (length(bank) <= 40),
+  name          text not null check (length(name) between 1 and 60),
+  iban          text check (iban ~ '^[A-Z]{2}[0-9]{2}[A-Z0-9]{10,30}$'), -- om eigen overboekingen te herkennen
+  balance_cents integer not null default 0,
+  balance_date  date not null default (now() at time zone 'Europe/Amsterdam')::date,
+  created_at    timestamptz not null default now(),
+  check ((kind = 'potje') = (parent_id is not null))
+);
+
 -- 3. Beveiliging: zonder lidmaatschap is er niets te lezen of te schrijven.
 alter table public.members      enable row level security;
 alter table public.categories   enable row level security;
 alter table public.recurring    enable row level security;
 alter table public.transactions enable row level security;
+alter table public.accounts     enable row level security;
 
-revoke all on public.members, public.categories, public.recurring, public.transactions from anon, authenticated;
+revoke all on public.members, public.categories, public.recurring, public.transactions, public.accounts from anon, authenticated;
 grant select on public.members to authenticated;
-grant select, insert, update, delete on public.categories, public.recurring, public.transactions to authenticated;
+grant select, insert, update, delete on public.categories, public.recurring, public.transactions, public.accounts to authenticated;
 
 drop policy if exists "alleen leden" on public.members;
 create policy "alleen leden" on public.members for select to authenticated
@@ -95,6 +110,9 @@ create policy "alleen leden" on public.recurring for all to authenticated
   using ((select public.is_member())) with check ((select public.is_member()));
 drop policy if exists "alleen leden" on public.transactions;
 create policy "alleen leden" on public.transactions for all to authenticated
+  using ((select public.is_member())) with check ((select public.is_member()));
+drop policy if exists "alleen leden" on public.accounts;
+create policy "alleen leden" on public.accounts for all to authenticated
   using ((select public.is_member())) with check ((select public.is_member()));
 
 -- 4. Vaste posten boeken tot en met vandaag. De app roept dit aan bij het openen.
@@ -151,7 +169,7 @@ where not exists (select 1 from public.categories);
 do $$
 declare t text;
 begin
-  foreach t in array array['categories', 'recurring', 'transactions'] loop
+  foreach t in array array['categories', 'recurring', 'transactions', 'accounts'] loop
     if not exists (select 1 from pg_publication_tables
                    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
       execute format('alter publication supabase_realtime add table public.%I', t);
