@@ -4,7 +4,7 @@ Een gedeeld huishoudboekje voor twee, op de telefoon en de computer.
 
 - **Overzicht**: wat er deze maand in en uit ging, wat er over is na de vaste lasten die nog komen, en de laatste zes maanden.
 - **Boekingen**: uitgaven en inkomsten toevoegen, zoeken en filteren op categorie of persoon.
-- **Rekeningen en potjes**: wat er op elke rekening en in elk potje staat. De saldo's werk je zelf bij, in één scherm.
+- **Rekeningen en potjes**: wat er op elke rekening en in elk potje staat. De saldo's werk je zelf bij, in één scherm. Per potje zie je wat erin en eruit ging en wat er daarna waarschijnlijk van betaald is.
 - **Voorspelling**: wat er deze en de komende vijf maanden naar verwachting in en uit gaat, op basis van je vaste posten en het gemiddelde van de afgelopen maanden, en wat er dan op je betaalrekeningen staat.
 - **Vast**: huur, abonnementen en salaris worden op hun datum vanzelf geboekt (per week, 4 weken, maand, kwartaal, half jaar of jaar).
 - **Budget**: een bedrag per maand per categorie, met een balk die laat zien hoeveel er nog is.
@@ -59,7 +59,8 @@ Log in en zet via het menu **Inloggen in twee stappen** aan, allebei op je eigen
 3. Controleer de categorieën en tik op **Importeren**.
 
 - Een PDF wordt alleen geaccepteerd als alle bedragen precies optellen tot de totalen die Rabobank erboven zet. Klopt dat niet, dan wordt er niets geïmporteerd.
-- Geld tussen eigen rekeningen en een incasso die is teruggeboekt staan standaard op **Niet importeren**.
+- Geld tussen eigen rekeningen en potjes komt als overboeking bij **Saldo** te staan en telt niet als inkomst of uitgave. Daarvoor moet het rekeningnummer bij je rekeningen ingevuld zijn. Staat de naam van het potje in de omschrijving, dan kiest de app het potje zelf.
+- Een incasso die is teruggeboekt staat standaard op **Niet importeren**.
 - Bestaat een passende categorie nog niet, dan maakt de app die bij het importeren aan. In de controle staat er dan (nieuw) achter.
 - Verkeerd bestand gekozen? Via **Menu → Import ongedaan maken** draai je één import in zijn geheel terug. Vooraf waarschuwt de app bij een onbekende rekening, een oude periode of een saldo dat niet doorloopt.
 - Perioden mogen overlappen: elke bankregel wordt maar één keer geboekt. Gooi je een geïmporteerde boeking weg, dan komt die bij een volgende import met dezelfde periode wel weer als nieuw in beeld.

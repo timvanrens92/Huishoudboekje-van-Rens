@@ -280,12 +280,17 @@ export function warnings(rows, today, ownAccounts = []) {
 }
 
 /** Eerdere imports, nieuwste eerst, om er een ongedaan te kunnen maken. */
-export function pastImports(transactions) {
+export function pastImports(transactions, transfers = []) {
   const all = new Map();
-  for (const t of transactions) {
+  for (const t of [...transactions, ...transfers]) {
     if (!t.import_id) continue;
-    if (!all.has(t.import_id)) all.set(t.import_id, { id: t.import_id, at: '', from: t.date, until: t.date, added: [], linked: 0 });
+    if (!all.has(t.import_id)) all.set(t.import_id, { id: t.import_id, at: '', from: t.date, until: t.date, added: [], linked: 0, transfers: 0 });
     const i = all.get(t.import_id);
+    if (t.from_id) {
+      i.transfers++;
+      if (t.created_at > i.at) i.at = t.created_at;
+      continue;
+    }
     if (t.import_linked) { i.linked++; continue; }
     i.added.push(t);
     if (t.created_at > i.at) i.at = t.created_at;

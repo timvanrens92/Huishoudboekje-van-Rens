@@ -91,16 +91,33 @@ create table if not exists public.accounts (
   check ((kind = 'potje') = (parent_id is not null))
 );
 
+-- Overboekingen tussen eigen rekeningen en potjes; geen inkomsten of uitgaven.
+-- Beide rekeningen hebben hun eigen bankregel, vandaar twee kenmerken. Het saldo verandert er niet door.
+create table if not exists public.transfers (
+  id           uuid primary key default gen_random_uuid(),
+  from_id      uuid not null references public.accounts (id) on delete cascade,
+  to_id        uuid not null references public.accounts (id) on delete cascade,
+  amount_cents integer not null check (amount_cents > 0),
+  date         date not null,
+  description  text not null default '' check (length(description) <= 200),
+  key_out      text unique,
+  key_in       text unique,
+  import_id    uuid,
+  created_at   timestamptz not null default now(),
+  check (from_id <> to_id)
+);
+
 -- 3. Beveiliging: zonder lidmaatschap is er niets te lezen of te schrijven.
 alter table public.members      enable row level security;
 alter table public.categories   enable row level security;
 alter table public.recurring    enable row level security;
 alter table public.transactions enable row level security;
 alter table public.accounts     enable row level security;
+alter table public.transfers    enable row level security;
 
-revoke all on public.members, public.categories, public.recurring, public.transactions, public.accounts from anon, authenticated;
+revoke all on public.members, public.categories, public.recurring, public.transactions, public.accounts, public.transfers from anon, authenticated;
 grant select on public.members to authenticated;
-grant select, insert, update, delete on public.categories, public.recurring, public.transactions, public.accounts to authenticated;
+grant select, insert, update, delete on public.categories, public.recurring, public.transactions, public.accounts, public.transfers to authenticated;
 
 drop policy if exists "alleen leden" on public.members;
 create policy "alleen leden" on public.members for select to authenticated
@@ -116,6 +133,9 @@ create policy "alleen leden" on public.transactions for all to authenticated
   using ((select public.is_member())) with check ((select public.is_member()));
 drop policy if exists "alleen leden" on public.accounts;
 create policy "alleen leden" on public.accounts for all to authenticated
+  using ((select public.is_member())) with check ((select public.is_member()));
+drop policy if exists "alleen leden" on public.transfers;
+create policy "alleen leden" on public.transfers for all to authenticated
   using ((select public.is_member())) with check ((select public.is_member()));
 
 -- 4. Vaste posten boeken tot en met vandaag. De app roept dit aan bij het openen.
@@ -163,6 +183,7 @@ declare n integer;
 begin
   update public.transactions set import_key = null, import_id = null, import_linked = false
     where import_id = which and import_linked;
+  delete from public.transfers where import_id = which;
   delete from public.transactions where import_id = which;
   get diagnostics n = row_count;
   return n;
@@ -187,7 +208,7 @@ where not exists (select 1 from public.categories);
 do $$
 declare t text;
 begin
-  foreach t in array array['categories', 'recurring', 'transactions', 'accounts'] loop
+  foreach t in array array['categories', 'recurring', 'transactions', 'accounts', 'transfers'] loop
     if not exists (select 1 from pg_publication_tables
                    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
       execute format('alter publication supabase_realtime add table public.%I', t);

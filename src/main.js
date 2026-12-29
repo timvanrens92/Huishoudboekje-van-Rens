@@ -7,16 +7,17 @@ import {
   occurrencesBetween, perMonth, totals, byCategory, forecast, accountBalance, balancesAhead, toCsv,
 } from './lib.js';
 import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports } from './import.js';
+import { prepareTransfers, historyOf, paidAfter } from './transfers.js';
 import { pdfPages, readRaboPdf } from './rabopdf.js';
 
 const URL_ = import.meta.env.VITE_SUPABASE_URL;
 const KEY = import.meta.env.VITE_SUPABASE_KEY;
 const sb = URL_ && KEY ? createClient(URL_, KEY) : null;
 
-const TABLES = ['categories', 'recurring', 'transactions', 'accounts'];
+const TABLES = ['categories', 'recurring', 'transactions', 'accounts', 'transfers'];
 const today = () => isoDate(new Date());
 const emptyState = () => ({
-  user: null, members: [], categories: [], recurring: [], transactions: [], accounts: [],
+  user: null, members: [], categories: [], recurring: [], transactions: [], accounts: [], transfers: [],
   tab: 'overzicht', month: monthOf(today()), ahead: shiftMonth(monthOf(today()), 1), search: '', category: '', person: '',
 });
 let S = emptyState();
@@ -174,6 +175,23 @@ const sumBalance = list => list.reduce((n, a) => n + balance(a), 0);
 const lastDate = list => list.reduce((d, a) => (a.balance_date > d ? a.balance_date : d), '');
 const money = cents => `<span class="num${cents < 0 ? ' over-text' : ''}">${formatAmount(cents)}</span>`;
 
+const accountName = id => S.accounts.find(a => a.id === id)?.name ?? 'Onbekend';
+/** Eén overboeking; vanuit een rekening of potje gezien staat er plus of min voor. */
+function transferItem(t, id) {
+  const inside = new Set([id, ...potsOf(id).map(p => p.id)]);
+  const into = inside.has(t.to_id), out = inside.has(t.from_id);
+  const amount = formatAmount(t.amount_cents);
+  const title = into === out ? `${accountName(t.from_id)} naar ${accountName(t.to_id)}`
+    : into ? `Van ${accountName(t.from_id)}${t.to_id === id ? '' : ` naar ${accountName(t.to_id)}`}`
+      : `Naar ${accountName(t.to_id)}${t.from_id === id ? '' : ` uit ${accountName(t.from_id)}`}`;
+  const isPot = S.accounts.find(a => a.id === t.from_id)?.kind === 'potje';
+  const paid = isPot && paidAfter(t, S.transactions);
+  return `<button class="item" data-act="edit-transfer" data-id="${t.id}"><span><strong>${esc(title)}</strong>
+    <span class="muted">${shortDate(t.date)}${t.description ? `, ${esc(t.description)}` : ''}</span>
+    ${paid ? `<span class="muted paid">Daarna waarschijnlijk betaald: ${esc(paid.description || categoryName(paid.category_id))}, ${shortDate(paid.date)}</span>` : ''}</span>
+    ${into === out ? `<span class="num">${amount}</span>` : into ? `<span class="num plus">+ ${amount}</span>` : `<span class="num">− ${amount}</span>`}</button>`;
+}
+
 /* ---------- schermen ---------- */
 function render() {
   if (!S.user) return;
@@ -294,9 +312,9 @@ const VIEWS = {
     const row = a => {
       const pots = potsOf(a.id);
       const day = pots.length ? pots.reduce((d, p) => (p.balance_date < d ? p.balance_date : d), '9999') : a.balance_date;
-      return `<button class="item" data-act="edit-account" data-id="${a.id}"><span><strong>${esc(a.name)}</strong>
+      return `<button class="item" data-act="show-account" data-id="${a.id}"><span><strong>${esc(a.name)}</strong>
           <span class="muted">${a.bank ? `${esc(a.bank)}, ` : ''}saldo van ${shortDate(day)}</span></span>${money(balance(a))}</button>
-        ${pots.map(p => `<button class="item pot" data-act="edit-account" data-id="${p.id}"><span>${esc(p.name)}</span>${money(p.balance_cents)}</button>`).join('')}`;
+        ${pots.map(p => `<button class="item pot" data-act="show-account" data-id="${p.id}"><span>${esc(p.name)}</span>${money(p.balance_cents)}</button>`).join('')}`;
     };
     return `<section>
         <div class="hero"><span class="muted">Samen op betaal- en spaarrekeningen</span><b>${formatAmount(sumBalance(own))}</b></div>
@@ -308,7 +326,11 @@ const VIEWS = {
         return list.length ? `<section><div class="head"><h2>${title}</h2><span class="muted num">${formatAmount(sumBalance(list))}</span></div>
           <div class="list">${list.map(row).join('')}</div></section>` : '';
       }).join('')}
-      <p class="muted">De app is niet met je bank verbonden. Werk de saldo's af en toe zelf bij. Tik op een rekening of potje om iets aan te passen.</p>`;
+      <p class="muted">De app is niet met je bank verbonden. Werk de saldo's af en toe zelf bij. Tik op een rekening of potje om te zien wat erin en eruit ging, of om iets aan te passen.</p>
+      <section><div class="head"><h2>Laatste overboekingen</h2>${S.transfers.length > 5 ? '<button class="link" data-act="transfers">Alles bekijken</button>' : ''}</div>
+        ${S.transfers.length ? `<div class="list">${historyOf(null, S.accounts, S.transfers).slice(0, 5).map(t => transferItem(t)).join('')}</div>`
+          : '<p class="muted">Hier komt wat je tussen je eigen rekeningen en potjes overzet. Importeer je bankbestand of voeg een overboeking zelf toe.</p>'}
+        <button class="btn ghost" data-act="new-transfer">Overboeking toevoegen</button></section>`;
   },
 
   voorspelling() {
@@ -531,7 +553,7 @@ function accountForm(row) {
       ${pots.length ? '<p class="muted">Het saldo van deze rekening is de som van de potjes.</p>' : balanceField('balance', 'Saldo', row?.balance_cents)}
       ${first ? '<p class="muted">Vanaf het eerste potje is het saldo van de rekening de som van de potjes. Maak dus ook een potje voor wat je vrij te besteden hebt.</p>' : ''}
       ${row?.id && row.kind === 'spaar' ? `<button class="btn ghost" type="button" data-act="new-pot" data-id="${row.id}">Potje toevoegen</button>` : ''}
-      ${pots.length ? '<p class="muted">Verwijder je deze rekening, dan verdwijnen de potjes ook.</p>' : ''}`,
+      ${row?.id && row.kind !== 'schuld' ? `<p class="muted">Verwijder je ${isPot ? 'dit potje' : 'deze rekening'}, dan verdwijnen de overboekingen${pots.length ? ' en potjes' : ''} die erbij horen ook.</p>` : ''}`,
     values(v) {
       const out = { name: v.name.trim() };
       if (!out.name) return 'Vul een naam in.';
@@ -547,8 +569,43 @@ function accountForm(row) {
       return !row?.id || cents !== row.balance_cents ? { ...out, balance_cents: cents, balance_date: today() } : out;
     },
     async onDelete() {
+      const gone = new Set([row.id, ...potsOf(row.id).map(p => p.id)]);
       await remove('accounts', row.id);
-      S.accounts = S.accounts.filter(a => a.parent_id !== row.id);
+      S.accounts = S.accounts.filter(a => !gone.has(a.id));
+      S.transfers = S.transfers.filter(t => !gone.has(t.from_id) && !gone.has(t.to_id));
+    },
+  });
+}
+
+function accountDialog(a) {
+  const pot = a.kind === 'potje';
+  const list = historyOf(a.id, S.accounts, S.transfers);
+  openDialog(esc(a.name), `<div class="stack"><div class="hero"><span class="muted">${pot ? `Potje in ${esc(accountName(a.parent_id))}` : 'Saldo'}</span><b>${formatAmount(balance(a))}</b></div>
+    <button class="btn ghost" data-act="edit-account" data-id="${a.id}">${pot ? 'Potje' : 'Rekening'} aanpassen</button>
+    ${a.kind === 'schuld' ? '' : `<button class="btn ghost" data-act="new-transfer" data-id="${a.id}">Overboeking toevoegen</button>
+    <h3>Erin en eruit</h3>${list.length ? `<div class="list">${list.map(t => transferItem(t, a.id)).join('')}</div>`
+      : '<p class="muted">Nog geen overboekingen van of naar deze plek.</p>'}`}</div>`);
+  dialog.scrollTop = 0;
+}
+const transfersDialog = () => openDialog('Alle overboekingen', `<div class="list">${historyOf(null, S.accounts, S.transfers).map(t => transferItem(t)).join('')}</div>`);
+
+function transferForm(row, toId = '') {
+  const options = current => (current ? '' : '<option value="">Kies…</option>') + [...accountsOf('betaal'), ...accountsOf('spaar')]
+    .flatMap(a => [[a.id, a.name], ...potsOf(a.id).map(p => [p.id, `\u2003${p.name}`])])
+    .map(([id, n]) => `<option value="${id}"${id === current ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  editForm({
+    title: row ? 'Overboeking aanpassen' : 'Nieuwe overboeking', table: 'transfers', row,
+    fields: `${amountField(row?.amount_cents)}
+      <label>Van <select name="from_id" required>${options(row?.from_id)}</select></label>
+      <label>Naar <select name="to_id" required>${options(row?.to_id ?? toId)}</select></label>
+      <label>Datum <input name="date" type="date" value="${row?.date ?? today()}" required></label>
+      <label>Omschrijving (mag leeg) <input name="description" maxlength="200" autocomplete="off" value="${esc(row?.description)}"></label>
+      <p class="muted">Een overboeking telt niet als inkomst of uitgave. Het saldo verandert niet vanzelf, dat werk je bij met Saldo's bijwerken.</p>`,
+    values(v) {
+      const amount_cents = parseAmount(v.amount);
+      if (!amount_cents) return BAD_AMOUNT;
+      if (v.from_id === v.to_id) return 'Van en naar zijn hetzelfde. Kies twee verschillende.';
+      return { amount_cents, from_id: v.from_id, to_id: v.to_id, date: v.date, description: v.description.trim() };
     },
   });
 }
@@ -601,7 +658,7 @@ function exportCsv() {
 /* ---------- importeren van de bank ---------- */
 function importDialog() {
   openDialog('Importeren van je bank', `<form>
-    <p>Kies het bestand dat je bij je bank hebt gedownload: CSV of PDF van Rabobank, of CSV van RegioBank (nu ASN Bank). Heb je meerdere rekeningen, kies dan alle bestanden tegelijk. Overboekingen tussen je eigen rekeningen tellen dan niet mee.</p>
+    <p>Kies het bestand dat je bij je bank hebt gedownload: CSV of PDF van Rabobank, of CSV van RegioBank (nu ASN Bank). Heb je meerdere rekeningen, kies dan alle bestanden tegelijk. Overboekingen tussen je eigen rekeningen en potjes komen bij Saldo te staan en tellen niet als inkomst of uitgave.</p>
     <label>Bestanden <input name="files" type="file" multiple required></label>
     <p class="muted">Het bestand blijft op dit apparaat. Alleen de boekingen die je hierna goedkeurt, worden opgeslagen.</p>
     <button class="btn">Bekijken</button></form>`);
@@ -622,17 +679,20 @@ function importDialog() {
     try { await loadData(); } catch (e) { return show('dialogMsg', errorText(e)); }
     const own = (S.accounts ?? []).map(a => a.iban);
     const unique = uniqueRows(rows);
-    importPreview(prepare(unique, S.transactions, S.categories, own), bad, unique, warnings(unique, today(), own));
+    const moved = prepareTransfers(unique, S.accounts, S.transfers, S.transactions);
+    importPreview(prepare(moved.rest, S.transactions, S.categories, own), bad, unique, warnings(unique, today(), own), moved);
   });
 }
 
-function importPreview({ accounts, known, matches, groups }, bad, rows, doubts) {
+function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
+  const accounts = [...new Set(rows.map(r => r.account))];
+  known += moved.known;
   const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   const notes = [
     known && `${count(known, 'regel was', 'regels waren')} al geïmporteerd.`,
     bad && `Let op: ${count(bad, 'regel is', 'regels zijn')} niet gelezen en ${bad === 1 ? 'wordt' : 'worden'} overgeslagen.`,
   ].filter(Boolean).map(n => `<p class="muted">${n}</p>`).join('');
-  if (!matches.length && !groups.length) {
+  if (!matches.length && !groups.length && !moved.groups.length && !moved.links.length) {
     return openDialog('Niets nieuws', `<div class="stack">${notes || '<p>Er staan geen transacties in dit bestand.</p>'}<button class="btn" data-act="close">Sluiten</button></div>`);
   }
   const people = accounts.map((a, i) => `<label>Rekening op ${esc(a.slice(-4))} is van <select name="account-${i}"><option value="">Samen</option>${
@@ -660,9 +720,15 @@ function importPreview({ accounts, known, matches, groups }, bad, rows, doubts) 
   const matchRow = ({ row, transaction: t }, i) => `<label class="pick check"><input type="checkbox" name="match-${i}" checked>
     <span><span class="row"><strong>${esc(row.description)}</strong>${signed(row)}</span>
     <span class="muted">${shortDate(row.date)}. Staat er al als ${esc(t.description || categoryName(t.category_id))}, ${shortDate(t.date)}</span></span></label>`;
+  const transferRow = (g, i) => `<label class="pick"><span class="row"><strong>${esc(accountName(g.from_id))} naar ${esc(accountName(g.to_id))}</strong><span class="num">${formatAmount(g.items.reduce((n, t) => n + t.amount_cents, 0))}</span></span>
+    <span class="muted">${g.items.length === 1 ? shortDate(g.items[0].date) : `${g.items.length} keer`}${g.items[0].description ? `, ${esc(g.items[0].description)}` : ''}</span>
+    <select name="transfer-${i}" aria-label="${g.side ? 'Potje' : 'Vastleggen'}">${g.side
+      ? `<option value="">Potje onbekend</option>${[...g.pots].sort(byAdded).map(p => `<option value="${p.id}"${p.id === g.pot_id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}`
+      : '<option value="">Vastleggen</option>'}<option value="skip">Niet vastleggen</option></select></label>`;
   openDialog('Controleer de import', `<form>${summary}${notes}${doubt}${people}
     ${groups.length ? `<div><h3>Nieuw</h3><p class="muted">Controleer per naam de categorie. De app onthoudt je keuze voor de volgende keer. Een categorie met (nieuw) erachter wordt aangemaakt als je importeert.</p><div class="list">${groups.map(groupRow).join('')}</div></div>` : ''}
     ${matches.length ? `<div><h3>Waarschijnlijk al geboekt</h3><p class="muted">Deze worden niet nog eens toegevoegd. Haal het vinkje weg als het een andere betaling is.</p><div class="list">${matches.map(matchRow).join('')}</div></div>` : ''}
+    ${moved.groups.length ? `<div><h3>Tussen eigen rekeningen</h3><p class="muted">Dit telt niet als inkomst of uitgave. Kies bij welk potje het hoort. Dat kan later ook nog.</p><div class="list">${moved.groups.map(transferRow).join('')}</div></div>` : ''}
     <button class="btn">Importeren</button></form>`);
   dialog.scrollTop = 0;
 
@@ -694,6 +760,17 @@ function importPreview({ accounts, known, matches, groups }, bad, rows, doubts) 
         const rows = await run(sb.from('transactions').update({ import_key: row.import_key, import_id, import_linked: true }).eq('id', transaction.id).is('import_key', null).select());
         rows.forEach(r => put('transactions', r));
       }
+      for (const { id, key, value } of moved.links) await save('transfers', id, { [key]: value });
+      const transfers = moved.groups.flatMap((g, i) => {
+        const pot = v[`transfer-${i}`];
+        return pot === 'skip' ? [] : g.items.map(t => ({ ...t, ...(pot && { [g.side]: pot }), import_id }));
+      });
+      for (const key of ['key_out', 'key_in']) {
+        const list = transfers.filter(t => (key === 'key_out') === !!t.key_out);
+        if (!list.length) continue;
+        const rows = await run(sb.from('transfers').upsert(list, { onConflict: key, ignoreDuplicates: true }).select());
+        rows.forEach(r => put('transfers', r));
+      }
       let added = 0;
       for (let i = 0; i < add.length; i += 500) { // dubbele regels weigert de database, dus opnieuw proberen kan altijd
         const rows = await run(sb.from('transactions').upsert(add.slice(i, i + 500), { onConflict: 'import_key', ignoreDuplicates: true }).select());
@@ -705,8 +782,9 @@ function importPreview({ accounts, known, matches, groups }, bad, rows, doubts) 
         S.month = monthOf(add.reduce((d, t) => (t.date > d ? t.date : d), ''));
         Object.assign(S, { search: '', category: '', person: '' });
         goTab('boekingen');
-      } else render();
-      toast(added === 1 ? '1 boeking toegevoegd' : `${added} boekingen toegevoegd`);
+      } else if (transfers.length) goTab('rekeningen');
+      else render();
+      toast([(added || !transfers.length) && count(added, 'boeking', 'boekingen'), transfers.length && count(transfers.length, 'overboeking', 'overboekingen')].filter(Boolean).join(' en ') + ' toegevoegd');
     } catch (e) {
       show('dialogMsg', /import_/.test(e?.message) && e.code !== '23505'
         ? 'De database is nog niet bijgewerkt voor importeren. Voer supabase/schema.sql opnieuw uit in Supabase.' : errorText(e));
@@ -715,13 +793,13 @@ function importPreview({ accounts, known, matches, groups }, bad, rows, doubts) 
   });
 }
 function undoDialog() {
-  const list = pastImports(S.transactions);
+  const list = pastImports(S.transactions, S.transfers);
   const when = at => new Date(at).toLocaleString('nl-NL', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
   openDialog('Import ongedaan maken', list.length ? `<p class="muted">Hiermee verdwijnen alle boekingen uit die import, ook als je ze daarna hebt aangepast. Vaste posten, zelf ingevoerde boekingen en andere imports blijven staan.</p>
     <div class="list">${list.map(i => {
       const t = totals(i.added);
       return `<div class="item"><span><strong>${i.at ? when(i.at) : 'Alleen gekoppeld'}</strong>
-        <span class="muted">${i.added.length} ${i.added.length === 1 ? 'boeking' : 'boekingen'}, ${shortDate(i.from)} t/m ${shortDate(i.until)}<br>${formatAmount(t.inkomst)} in, ${formatAmount(t.uitgave)} uit</span></span>
+        <span class="muted">${i.added.length} ${i.added.length === 1 ? 'boeking' : 'boekingen'}, ${shortDate(i.from)} t/m ${shortDate(i.until)}<br>${formatAmount(t.inkomst)} in, ${formatAmount(t.uitgave)} uit${i.transfers ? `<br>${i.transfers} ${i.transfers === 1 ? 'overboeking' : 'overboekingen'} tussen eigen rekeningen` : ''}</span></span>
         <button class="btn danger" data-undo="${i.id}">Ongedaan maken</button></div>`;
     }).join('')}</div>` : '<p class="muted">Er is nog niets geïmporteerd.</p>');
   for (const b of dialog.querySelectorAll('[data-undo]')) {
@@ -802,6 +880,10 @@ const ACTIONS = {
   'edit-cat': el => categoryForm(find('categories', el)),
   'new-account': () => accountForm(),
   'edit-account': el => accountForm(find('accounts', el)),
+  'show-account': el => accountDialog(find('accounts', el)),
+  'new-transfer': el => transferForm(null, el.dataset.id),
+  'edit-transfer': el => transferForm(find('transfers', el)),
+  transfers: transfersDialog,
   'new-pot': el => accountForm({ parent_id: el.dataset.id }),
   balances: balancesForm,
   menu, import: importDialog, 'undo-import': undoDialog, export: exportCsv, password: passwordForm, mfa: mfaDialog, logout,
