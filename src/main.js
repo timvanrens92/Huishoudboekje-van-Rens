@@ -7,7 +7,7 @@ import {
   occurrencesBetween, perMonth, totals, byCategory, forecast, accountBalance, balancesAhead, toCsv,
 } from './lib.js';
 import { prepareTransfers, historyOf, paidAfter } from './transfers.js';
-import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports, suggestedCategories } from './import.js';
+import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports, importDue, suggestedCategories } from './import.js';
 import { findRecurring, priceChanges, newAmounts } from './recurring.js';
 import { pdfPages, readRaboPdf } from './rabopdf.js';
 
@@ -23,6 +23,7 @@ const emptyState = () => ({
 });
 let S = emptyState();
 let channel = null;
+let shared = null; // bestanden die vanuit een andere app gedeeld zijn, tot ze bekeken worden
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -101,7 +102,7 @@ function showLogin(message, codeStep = false) {
   $('login').hidden = false;
   $('loginForm').hidden = codeStep;
   $('codeForm').hidden = !codeStep;
-  show('loginMsg', message);
+  show('loginMsg', message || (shared?.length ? 'Log in om het gedeelde bestand te bekijken.' : ''));
 }
 async function enter() {
   const { data: level, error } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
@@ -122,6 +123,7 @@ async function enter() {
   $('app').hidden = false;
   await refresh();
   if (!channel) listen();
+  openShared();
 }
 async function logout() {
   await sb.auth.signOut({ scope: 'local' });
@@ -279,6 +281,7 @@ const VIEWS = {
         <div class="flow"><span><span class="key k-in">Inkomsten</span><b class="num">${formatAmount(t.inkomst)}</b></span>
           <span><span class="key k-out">Uitgaven</span><b class="num">${formatAmount(t.uitgave)}</b></span></div>
         ${expect}
+        ${S.month === now ? importReminder() : ''}
       </section>
       <section><div class="head"><h2>Waar het heen ging</h2><button class="link" data-act="tab" data-tab="categorieen">Aanpassen</button></div>
         ${rows.length ? `<div>${rows.map(c => spentRow(c, spent.get(c.id))).join('')}</div>`
@@ -697,10 +700,43 @@ function exportCsv() {
 }
 
 /* ---------- importeren van de bank ---------- */
-function importDialog() {
+const REMINDED = 'import-herinnering';
+function importReminder() {
+  let hidden = null;
+  try { hidden = localStorage.getItem(REMINDED); } catch { /* opslag uit: dan blijft de herinnering staan */ }
+  if (hidden === monthOf(today()) || !importDue(S.transactions, S.transfers, today())) return '';
+  const last = monthLabel(shiftMonth(monthOf(today()), -1), { month: 'long' });
+  return `<div class="expect remind"><p>Tijd om je bankbestanden van ${last} in te lezen. Deze maand is dat nog niet gedaan.</p>
+    <div class="row"><button class="link" data-act="import">Importeren</button><button class="link" data-act="hide-reminder">Deze maand niet meer tonen</button></div></div>`;
+}
+function hideReminder() {
+  try { localStorage.setItem(REMINDED, monthOf(today())); } catch { return toast('Dit apparaat kan dat niet onthouden'); }
+  render();
+}
+
+/** Haalt op wat vanuit een andere app gedeeld is (zie public/sw.js). */
+async function takeShared() {
+  if (location.hash !== '#gedeeld') return;
+  history.replaceState(null, '', location.pathname);
+  shared = [];
+  try {
+    const res = await fetch('./delen', { cache: 'no-store' });
+    if (res.status === 200) shared = (await res.formData()).getAll('bestanden');
+  } catch { /* niets ontvangen: openShared meldt dat */ }
+}
+function openShared() {
+  if (!shared) return;
+  const files = shared;
+  shared = null;
+  importDialog(files);
+  if (!files.length) show('dialogMsg', 'Het gedeelde bestand is niet aangekomen. Deel het nog eens of kies het hier.');
+}
+
+function importDialog(given = []) {
   openDialog('Importeren van je bank', `<form>
-    <p>Kies het bestand dat je bij je bank hebt gedownload: CSV of PDF van Rabobank, of CSV van RegioBank (nu ASN Bank). Heb je meerdere rekeningen, kies dan alle bestanden tegelijk. Overboekingen tussen je eigen rekeningen en potjes komen bij Saldo te staan en tellen niet als inkomst of uitgave.</p>
-    <label>Bestanden <input name="files" type="file" multiple required></label>
+    ${given.length ? '' : '<p>Kies het bestand dat je bij je bank hebt gedownload: CSV of PDF van Rabobank, of CSV van RegioBank (nu ASN Bank). Heb je meerdere rekeningen, kies dan alle bestanden tegelijk. Overboekingen tussen je eigen rekeningen en potjes komen bij Saldo te staan en tellen niet als inkomst of uitgave.</p>'}
+    ${given.length ? `<div><h3>Gedeeld met de app</h3><p>${given.map(f => esc(f.name)).join('<br>')}</p></div>` : ''}
+    <label>${given.length ? 'Nog meer bestanden (hoeft niet)' : 'Bestanden'} <input name="files" type="file" multiple${given.length ? '' : ' required'}></label>
     <p class="muted">Het bestand blijft op dit apparaat. Alleen de boekingen die je hierna goedkeurt, worden opgeslagen.</p>
     <button class="btn">Bekijken</button></form>`);
   const form = dialog.querySelector('form');
@@ -708,7 +744,7 @@ function importDialog() {
     show('dialogMsg', '');
     const rows = [];
     let bad = 0;
-    for (const file of form.files.files) {
+    for (const file of [...given, ...form.files.files]) {
       try {
         const content = await file.arrayBuffer();
         const isPdf = decode(content.slice(0, 5)) === '%PDF-';
@@ -950,7 +986,7 @@ const ACTIONS = {
   transfers: transfersDialog,
   'new-pot': el => accountForm({ parent_id: el.dataset.id }),
   balances: balancesForm,
-  menu, import: importDialog, 'undo-import': undoDialog, export: exportCsv, password: passwordForm, mfa: mfaDialog, logout,
+  menu, import: () => importDialog(), 'hide-reminder': hideReminder, 'undo-import': undoDialog, export: exportCsv, password: passwordForm, mfa: mfaDialog, logout,
   close: () => dialog.close(),
 };
 document.addEventListener('click', e => {
@@ -972,6 +1008,7 @@ if (!sb) {
   showLogin('De app is nog niet gekoppeld aan een database. Zie de handleiding in de README.');
   $('loginForm').hidden = true;
 } else {
+  await takeShared();
   const { data } = await sb.auth.getSession();
   if (data.session) await enter(); else showLogin();
 }

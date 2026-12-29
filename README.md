@@ -58,6 +58,11 @@ Log in en zet via het menu **Inloggen in twee stappen** aan, allebei op je eigen
 2. Kies in de app **Menu → Importeren van je bank** en selecteer de bestanden van al je rekeningen tegelijk.
 3. Controleer de categorieën en tik op **Importeren**.
 
+**Sneller op Android**: staat de app op je startscherm, dan kun je een gedownload bestand direct delen: houd het bestand ingedrukt → **Delen** → **Huishoudboekje**. De app opent dan met het bestand klaar, en je controleert het zoals altijd. Staat Huishoudboekje niet in de lijst, haal de app dan van je startscherm en voeg hem opnieuw toe via Chrome.
+
+Heb je in een nieuwe maand nog niets ingelezen, dan staat er een herinnering op **Overzicht**.
+
+- Een gedeeld bestand staat alleen even in het werkgeheugen van je telefoon. Het wordt niet opgeslagen en niet verstuurd.
 - Een PDF wordt alleen geaccepteerd als alle bedragen precies optellen tot de totalen die Rabobank erboven zet. Klopt dat niet, dan wordt er niets geïmporteerd.
 - Geld tussen eigen rekeningen en potjes komt als overboeking bij **Saldo** te staan en telt niet als inkomst of uitgave. Daarvoor moet het rekeningnummer bij je rekeningen ingevuld zijn. Staat de naam van het potje in de omschrijving, dan kiest de app het potje zelf.
 - Een incasso die is teruggeboekt staat standaard op **Niet importeren**.

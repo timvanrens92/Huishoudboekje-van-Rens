@@ -1,6 +1,6 @@
 // Bankbestanden (CSV) van Rabobank en RegioBank/ASN Bank lezen, zonder browser of database.
 // Getest in tests/import.test.js.
-import { parseAmount, payee, looksLike } from './lib.js';
+import { parseAmount, payee, looksLike, isoDate } from './lib.js';
 
 /** Banken leveren UTF-8 of het oudere Windows-1252; een verkeerde keuze verminkt é en ë. */
 export function decode(buffer) {
@@ -342,4 +342,10 @@ export function pastImports(transactions, transfers = []) {
     if (dates.length) [i.from, i.until] = [dates[0], dates.at(-1)];
   }
   return [...all.values()].sort((a, b) => b.at.localeCompare(a.at));
+}
+
+/** Is er deze maand nog niets geïmporteerd? Alleen voor wie de import al eens gebruikt heeft. */
+export function importDue(transactions, transfers, today) {
+  const last = pastImports(transactions, transfers)[0]?.at;
+  return !!last && isoDate(new Date(last)).slice(0, 7) < today.slice(0, 7);
 }

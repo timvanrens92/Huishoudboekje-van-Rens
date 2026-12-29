@@ -7,6 +7,19 @@
   "display": "standalone",
   "background_color": "#f3f5f1",
   "theme_color": "#f3f5f1",
+  "share_target": {
+    "action": "./delen",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "files": [
+        {
+          "name": "bestanden",
+          "accept": ["text/csv", "text/comma-separated-values", "application/csv", "application/vnd.ms-excel", "application/pdf", ".csv", ".pdf"]
+        }
+      ]
+    }
+  },
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

@@ -67,6 +67,7 @@ nav [aria-current]{color:var(--accent)}
 .key::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;background:var(--c)}
 .k-in{--c:var(--in)} .k-out{--c:var(--out)}
 .expect{padding:12px 14px;border-radius:12px;background:var(--soft);font-size:15px}
+.remind .row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 16px}
 
 .meter{display:grid;gap:5px;width:100%;padding:8px 0;border:0;background:none;text-align:left}
 .meter .row{display:flex;justify-content:space-between;gap:12px}

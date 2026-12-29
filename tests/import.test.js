@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decode, readBankFile, addKeys, payee, prepare, warnings, pastImports, suggestedCategories } from '../src/import.js';
+import { decode, readBankFile, addKeys, payee, prepare, warnings, pastImports, importDue, suggestedCategories } from '../src/import.js';
 
 // Alle rekeningen, namen en bedragen zijn verzonnen.
 const RABO = 'NL11RABO0123456789', REGIO = 'NL22RBRB0987654321';
@@ -162,4 +162,13 @@ test('biedt alle categorieën aan, elk één keer', () => {
     assert.ok(list.includes('Overig'));
   }
   assert.ok(!suggestedCategories('uitgave').includes('Toeslagen'));
+});
+
+test('herinnert één keer per maand, en alleen wie al eens geïmporteerd heeft', () => {
+  const t = (created_at, import_id = 'a') => ({ id: created_at, date: '2026-11-20', kind: 'uitgave', amount_cents: 1, created_at, import_id });
+  assert.equal(importDue([], [], '2027-01-01'), false);
+  assert.equal(importDue([t('2026-11-05T12:00:00Z', null)], [], '2027-01-01'), false);
+  assert.equal(importDue([t('2026-12-29T12:00:00Z')], [], '2026-12-31'), false);
+  assert.equal(importDue([t('2026-12-29T12:00:00Z')], [], '2027-01-01'), true);
+  assert.equal(importDue([t('2026-12-29T12:00:00Z'), t('2027-01-02T12:00:00Z', 'b')], [], '2027-01-03'), false);
 });
