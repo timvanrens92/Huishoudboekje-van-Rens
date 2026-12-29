@@ -195,7 +195,7 @@ function transferItem(t, id) {
 /* ---------- schermen ---------- */
 function render() {
   if (!S.user) return;
-  const title = { rekeningen: 'Rekeningen en potjes', voorspelling: 'Voorspelling', vast: 'Vaste posten', budget: 'Budget per maand' }[S.tab];
+  const title = { rekeningen: 'Rekeningen en potjes', voorspelling: 'Voorspelling', vast: 'Vaste posten', categorieen: 'Categorieën' }[S.tab];
   $('monthTitle').textContent = title ?? monthLabel(S.month);
   document.querySelector('.month').classList.toggle('plain', !!title);
   document.querySelector('.fab').hidden = !!title;
@@ -214,21 +214,7 @@ function render() {
   }
 }
 
-function meter(c, spent) {
-  if (!c.budget_cents) {
-    return `<button class="meter" data-act="show-category" data-id="${c.id}"><span class="row"><span>${esc(c.name)}</span><span class="num">${formatAmount(spent)}</span></span></button>`;
-  }
-  const left = c.budget_cents - spent;
-  const pct = Math.min(100, (spent / c.budget_cents) * 100);
-  const state = left < 0 ? 'over' : pct >= 85 ? 'near' : '';
-  const text = left < 0
-    ? `<span class="over-text">${formatAmount(-left)} te veel</span>` : `nog ${formatAmount(left)}`;
-  return `<button class="meter" data-act="show-category" data-id="${c.id}">
-    <span class="row"><span>${esc(c.name)}</span><span class="num">${formatAmount(spent)}</span></span>
-    <span class="track ${state}"><i data-width="${pct.toFixed(1)}"></i></span>
-    <span class="row muted"><span class="muted">${text}</span><span class="num">budget ${formatRound(c.budget_cents)}</span></span>
-  </button>`;
-}
+const spentRow = (c, spent) => `<button class="meter" data-act="show-category" data-id="${c.id}"><span class="row"><span>${esc(c.name)}</span><span class="num">${formatAmount(spent)}</span></span></button>`;
 
 /** Staven voor inkomsten en uitgaven; `data` is een lijst van { m, inkomst, uitgave, over }. */
 function chart(title, data, selected, act) {
@@ -279,16 +265,16 @@ const VIEWS = {
     }
     const data = Array.from({ length: 6 }, (_, i) => shiftMonth(S.month, i - 5)).map(m => ({ m, ...totals(inMonth(m)) }));
     const rows = S.categories
-      .filter(c => c.kind === 'uitgave' && (spent.get(c.id) || (c.budget_cents && !c.archived)))
-      .sort((a, b) => (spent.get(b.id) || 0) - (spent.get(a.id) || 0) || byName(a, b));
+      .filter(c => c.kind === 'uitgave' && spent.get(c.id))
+      .sort((a, b) => spent.get(b.id) - spent.get(a.id) || byName(a, b));
     return `<section>
         <div class="hero"><span class="muted">${S.month < now ? 'Overgehouden' : 'Nu over'}</span><b>${formatAmount(t.over)}</b></div>
         <div class="flow"><span><span class="key k-in">Inkomsten</span><b class="num">${formatAmount(t.inkomst)}</b></span>
           <span><span class="key k-out">Uitgaven</span><b class="num">${formatAmount(t.uitgave)}</b></span></div>
         ${expect}
       </section>
-      <section><div class="head"><h2>Waar het heen ging</h2><button class="link" data-act="tab" data-tab="budget">Budget instellen</button></div>
-        ${rows.length ? `<div>${rows.map(c => meter(c, spent.get(c.id) || 0)).join('')}</div>`
+      <section><div class="head"><h2>Waar het heen ging</h2><button class="link" data-act="tab" data-tab="categorieen">Aanpassen</button></div>
+        ${rows.length ? `<div>${rows.map(c => spentRow(c, spent.get(c.id))).join('')}</div>`
           : '<p class="empty">Nog geen uitgaven deze maand. Voeg er een toe met de plusknop.</p>'}
       </section>${chart('Laatste zes maanden', data, S.month, 'go-month')}`;
   },
@@ -390,15 +376,13 @@ const VIEWS = {
       ${block('uitgave', 'Vaste lasten')}${block('inkomst', 'Vaste inkomsten')}`;
   },
 
-  budget() {
+  categorieen() {
     const active = S.categories.filter(c => !c.archived).sort(byName);
-    const total = active.reduce((n, c) => n + (c.kind === 'uitgave' ? c.budget_cents || 0 : 0), 0);
-    const block = (kind, title, extra) => `<section><div class="head"><h2>${title}</h2><span class="muted num">${extra}</span></div>
-      <div class="list">${active.filter(c => c.kind === kind).map(c => `<button class="item" data-act="edit-cat" data-id="${c.id}">
-        <strong>${esc(c.name)}</strong>${kind === 'uitgave' ? (c.budget_cents ? `<span class="num">${formatAmount(c.budget_cents)}</span>` : '<span class="muted">geen budget</span>') : ''}</button>`).join('')}</div></section>`;
-    return `<section><p class="muted">Tik op een categorie om het budget of de naam aan te passen.</p>
+    const block = (kind, title) => `<section><h2>${title}</h2>
+      <div class="list">${active.filter(c => c.kind === kind).map(c => `<button class="item" data-act="edit-cat" data-id="${c.id}"><strong>${esc(c.name)}</strong></button>`).join('')}</div></section>`;
+    return `<section><p class="muted">Tik op een categorie om de naam aan te passen of hem te verwijderen.</p>
         <button class="btn" data-act="new-cat">Categorie toevoegen</button></section>
-      ${block('uitgave', 'Uitgaven', total ? `${formatAmount(total)} per maand` : '')}${block('inkomst', 'Inkomsten', '')}`;
+      ${block('uitgave', 'Uitgaven')}${block('inkomst', 'Inkomsten')}`;
   },
 };
 
@@ -521,14 +505,10 @@ function categoryForm(row) {
   editForm({
     title: row ? 'Categorie aanpassen' : 'Nieuwe categorie', table: 'categories', row,
     fields: `${row ? '' : kindField('uitgave')}
-      <label>Naam <input name="name" maxlength="40" autocomplete="off" value="${esc(row?.name)}" required></label>
-      ${row?.kind === 'inkomst' ? '' : `<label>Budget per maand (mag leeg, alleen voor uitgaven) <input name="budget" inputmode="decimal" autocomplete="off" value="${amountInput(row?.budget_cents)}"></label>`}`,
+      <label>Naam <input name="name" maxlength="40" autocomplete="off" value="${esc(row?.name)}" required></label>`,
     values(v) {
-      const kind = row?.kind ?? v.kind;
-      const budget_cents = kind === 'uitgave' && v.budget?.trim() ? parseAmount(v.budget) : null;
-      if (kind === 'uitgave' && v.budget?.trim() && !budget_cents) return BAD_AMOUNT;
       if (!v.name.trim()) return 'Vul een naam in.';
-      return { kind, name: v.name.trim(), budget_cents };
+      return { kind: row?.kind ?? v.kind, name: v.name.trim() };
     },
     // Een gebruikte categorie verdwijnt uit de lijsten, maar oude boekingen houden hun naam.
     onDelete: () => (used ? save('categories', row.id, { archived: true }) : remove('categories', row.id)),
