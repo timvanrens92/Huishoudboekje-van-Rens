@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseAmount, parseBalance, parseIban, accountBalance, balancesAhead, shiftMonth, occurrencesBetween, perMonth, totals, forecast, toCsv } from '../src/lib.js';
+import { parseAmount, parseBalance, parseIban, accountBalance, freeBalance, balancesAhead, shiftMonth, occurrencesBetween, perMonth, totals, forecast, toCsv } from '../src/lib.js';
 
 test('bedragen lezen', () => {
   for (const [s, c] of [['12,50', 1250], ['12,5', 1250], ['12.50', 1250], ['1.234,56', 123456], ['1.234', 123400],
@@ -22,6 +22,14 @@ test('saldo met potjes', () => {
   const spaar = { id: 1, parent_id: null, balance_cents: 999 };
   assert.equal(accountBalance(spaar, [spaar]), 999);
   assert.equal(accountBalance(spaar, [spaar, { id: 2, parent_id: 1, balance_cents: 100 }, { id: 3, parent_id: 1, balance_cents: 50 }]), 150);
+});
+
+test('vrij naast de doelen', () => {
+  const potje = { id: 2, parent_id: 1, balance_cents: 1000 };
+  const doel = (account_id, saved_cents) => ({ account_id, saved_cents });
+  assert.equal(freeBalance(potje, [potje], []), 1000);
+  assert.equal(freeBalance(potje, [potje], [doel(2, 300), doel(2, 200), doel(3, 400)]), 500);
+  assert.equal(freeBalance(potje, [potje], [doel(2, 1200)]), -200);
 });
 
 test('verwacht saldo', () => {
