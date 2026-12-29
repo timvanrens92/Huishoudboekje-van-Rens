@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decode, readBankFile, addKeys, payee, prepare, warnings, pastImports } from '../src/import.js';
+import { decode, readBankFile, addKeys, payee, prepare, warnings, pastImports, suggestedCategories } from '../src/import.js';
 
 // Alle rekeningen, namen en bedragen zijn verzonnen.
 const RABO = 'NL11RABO0123456789', REGIO = 'NL22RBRB0987654321';
@@ -95,7 +95,7 @@ test('RegioBank met categoriekolom', async () => {
   assert.equal(rows[0].description, 'Kosten gebruik, betaalrekening');
   assert.equal(rows[1].description, 'Eetcafe Voorbeeld');
   const keyed = await addKeys(rows);
-  const all = [...cats, { id: 'v', kind: 'uitgave', name: 'Verzekeringen' }, { id: 'u', kind: 'uitgave', name: 'Uit en vrije tijd' }, { id: 's', kind: 'inkomst', name: 'Salaris' }];
+  const all = [...cats, { id: 'v', kind: 'uitgave', name: 'Verzekeringen' }, { id: 'u', kind: 'uitgave', name: 'Eten en drinken' }, { id: 's', kind: 'inkomst', name: 'Salaris' }];
   const view = own => prepare(keyed, [], all, own).groups.map(g => [g.name, g.kind, g.rows.length, g.category_id, g.sure, g.skip]);
   const rest = [['Eetcafe Voorbeeld', 'uitgave', 1, 'u', true, ''], ['Kosten gebruik, betaalrekening', 'uitgave', 1, '', true, ''],
     ['Polis NV', 'uitgave', 1, 'v', true, '']];
@@ -135,4 +135,31 @@ test('stelt ontbrekende categorieën voor', async () => {
   const got = prepare(rows, [], [...cats, { id: 'x', kind: 'uitgave', name: 'Vervallen', archived: true }]).groups;
   assert.deepEqual(Object.fromEntries(got.map(g => [g.name, g.new_category ?? g.category_id])), {
     Bank: 'Bankkosten', Winkel: 'b', 'Stroom BV': 'Teruggaven', 'Werkgever BV': 'Salaris', 'P Voorbeeld': 'i', Iets: 'o', Oud: 'o' });
+});
+
+test('herkent winkels en bedrijven zonder categorie van de bank', () => {
+  const find = (description, text = '', kind = 'uitgave') => {
+    const g = prepare([{ key: description + text, date: '2026-12-01', amount_cents: 100, kind, description, text: `${description} ${text}`, other: '' }], [], cats, []).groups[0];
+    return g.new_category || cats.find(c => c.id === g.category_id).name;
+  };
+  for (const [name, category] of [['Disney Plus', 'Abonnementen'], ['Kapsalon Voorbeeld', 'Kapper en verzorging'], ['Parkeergarage Centrum', 'Vervoer'],
+    ['Garage Voorbeeld', 'Auto en brandstof'], ['Zwemschool Voorbeeld', 'Sport en hobby'], ['Basisschool Voorbeeld', 'Kinderen en school'],
+    ['bol.com b.v.', 'Online winkelen'], ['Gemeente Voorbeeld', 'Belastingen en heffingen'], ['Belastingdienst', 'Belastingen en heffingen'],
+    ['Tandartspraktijk Voorbeeld', 'Zorg'], ['Action 1234', 'Huis en tuin'], ['Geldmaat Dorp', 'Contant geld'], ['Onbekend BV', 'Overig']]) {
+    assert.equal(find(name), category, name);
+  }
+  assert.equal(find('Rabobank', 'hypotheek december'), 'Wonen');
+  assert.equal(find('Vereniging Voorbeeld', 'contributie 2027'), 'Sport en hobby');
+  assert.equal(find('Belastingdienst', '', 'inkomst'), 'Toeslagen');
+  assert.equal(find('Marktplaats', '', 'inkomst'), 'Verkoop');
+  assert.equal(find('Action 1234', '', 'inkomst'), 'Teruggaven');
+});
+
+test('biedt alle categorieën aan, elk één keer', () => {
+  for (const kind of ['uitgave', 'inkomst']) {
+    const list = suggestedCategories(kind);
+    assert.equal(new Set(list).size, list.length);
+    assert.ok(list.includes('Overig'));
+  }
+  assert.ok(!suggestedCategories('uitgave').includes('Toeslagen'));
 });

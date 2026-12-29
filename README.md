@@ -62,6 +62,7 @@ Log in en zet via het menu **Inloggen in twee stappen** aan, allebei op je eigen
 - Geld tussen eigen rekeningen en potjes komt als overboeking bij **Saldo** te staan en telt niet als inkomst of uitgave. Daarvoor moet het rekeningnummer bij je rekeningen ingevuld zijn. Staat de naam van het potje in de omschrijving, dan kiest de app het potje zelf.
 - Een incasso die is teruggeboekt staat standaard op **Niet importeren**.
 - Bestaat een passende categorie nog niet, dan maakt de app die bij het importeren aan. In de controle staat er dan (nieuw) achter.
+- De keuzelijst bevat ook veelgebruikte categorieën die je nog niet hebt. Ze worden pas aangemaakt als je ze kiest.
 - Verkeerd bestand gekozen? Via **Menu → Import ongedaan maken** draai je één import in zijn geheel terug. Vooraf waarschuwt de app bij een onbekende rekening, een oude periode of een saldo dat niet doorloopt.
 - Perioden mogen overlappen: elke bankregel wordt maar één keer geboekt. Gooi je een geïmporteerde boeking weg, dan komt die bij een volgende import met dezelfde periode wel weer als nieuw in beeld.
 - Een regel met hetzelfde bedrag als een vaste post (hooguit 5 dagen verschil) of een eigen boeking (hooguit 3 dagen) wordt daaraan gekoppeld in plaats van dubbel geboekt. Dat kun je per regel uitzetten.
