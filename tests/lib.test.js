@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseAmount, parseBalance, parseIban, accountBalance, freeBalance, balancesAhead, shiftMonth, occurrencesBetween, perMonth, totals, forecast, toCsv } from '../src/lib.js';
+import { parseAmount, parseBalance, parseIban, accountBalance, freeBalance, shiftMonth, occurrencesBetween, perMonth, totals, forecast, toCsv } from '../src/lib.js';
 
 test('bedragen lezen', () => {
   for (const [s, c] of [['12,50', 1250], ['12,5', 1250], ['12.50', 1250], ['1.234,56', 123456], ['1.234', 123400],
@@ -30,15 +30,6 @@ test('vrij naast de doelen', () => {
   assert.equal(freeBalance(potje, [potje], []), 1000);
   assert.equal(freeBalance(potje, [potje], [doel(2, 300), doel(2, 200), doel(3, 400)]), 500);
   assert.equal(freeBalance(potje, [potje], [doel(2, 1200)]), -200);
-});
-
-test('verwacht saldo', () => {
-  const tx = (date, amount_cents, kind = 'uitgave') => ({ kind, date, amount_cents });
-  const months = [{ month: '2026-12', over: -300 }, { month: '2027-01', over: 200 }];
-  // Van de 300 in december was 100 al af op de dag van het saldo.
-  assert.deepEqual(balancesAhead(months, [tx('2026-12-05', 100), tx('2026-12-12', 50)], 1000, '2026-12-10').map(m => m.balance), [800, 1000]);
-  // Saldo van vorige maand: boekingen van daarna tellen eerst mee.
-  assert.deepEqual(balancesAhead(months, [tx('2026-11-10', 70), tx('2026-11-25', 500, 'inkomst'), tx('2026-12-05', 100)], 1000, '2026-11-20').map(m => m.balance), [1200, 1400]);
 });
 
 test('maanden verschuiven', () => {

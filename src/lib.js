@@ -151,18 +151,6 @@ export function freeBalance(account, accounts, goals) {
   return goals.reduce((n, g) => n - (g.account_id === account.id ? g.saved_cents : 0), accountBalance(account, accounts));
 }
 
-/**
- * Verwacht saldo aan het eind van elke maand uit forecast(). `balance` klopte op de dag `since`;
- * boekingen tot en met die dag zitten er al in en tellen dus niet nog eens mee.
- */
-export function balancesAhead(months, transactions, balance, since) {
-  const now = months[0].month;
-  const booked = f => totals(transactions.filter(f)).over;
-  let saldo = balance + booked(t => t.date > since && monthOf(t.date) < now)
-    - booked(t => t.date <= since && monthOf(t.date) === now);
-  return months.map(m => ({ month: m.month, balance: saldo += m.over }));
-}
-
 /** CSV voor Excel in het Nederlands: puntkomma's, komma als decimaalteken. */
 export function toCsv(transactions, categoryName, memberName) {
   const cell = v => {

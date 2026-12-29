@@ -90,6 +90,10 @@ create table if not exists public.accounts (
   created_at    timestamptz not null default now(),
   check ((kind = 'potje') = (parent_id is not null))
 );
+-- Voor het verloop bij Voorspelling. interest: rente per schijf, zoals [{"from_cents": 0, "percent": 1.5}].
+-- monthly_cents: wat er per maand bij komt of af gaat; leeg betekent dat de app het schat.
+alter table public.accounts add column if not exists interest jsonb check (jsonb_typeof(interest) = 'array');
+alter table public.accounts add column if not exists monthly_cents integer;
 
 -- Overboekingen tussen eigen rekeningen en potjes; geen inkomsten of uitgaven.
 -- Beide rekeningen hebben hun eigen bankregel, vandaar twee kenmerken. Het saldo verandert er niet door.
