@@ -1,6 +1,6 @@
 // Overzichten uit de boekingen: opvallende uitgaven, per winkel, per jaar en of het maandelijks past.
 // Zonder browser of database; getest in tests/insights.test.js.
-import { payee, monthOf, shiftMonth, totals } from './lib.js';
+import { payee, monthOf, shiftMonth, totals, occurrencesBetween } from './lib.js';
 
 /** Hooguit zes volle maanden met boekingen vóór `month`; een eerste maand die halverwege begint telt niet mee als er meer zijn. */
 export function monthsBefore(month, transactions) {
@@ -104,4 +104,21 @@ export function goalDate(goal, goals, item) {
   const need = all.reduce((n, g) => n + g.saved_cents, 0) + until.reduce((n, g) => n + Math.max(0, g.target_cents - g.saved_cents), 0);
   if (item.balance >= need) return 'genoeg';
   return item.months.find(m => m.balance >= need)?.month ?? null;
+}
+
+export const perYear = r => Math.round(r.amount_cents * (r.unit === 'week' ? 52 : 12) / r.every);
+
+/**
+ * Vaste lasten die niet elke maand komen, met wat je er per maand voor opzij zet. `ready` is wat er nu al zou
+ * moeten staan om op tijd genoeg te hebben: het deel van de periode dat voorbij is.
+ */
+export function spreadCosts(recurring, today) {
+  const rows = recurring.filter(r => r.kind === 'uitgave' && r.unit === 'month' && r.every > 1).flatMap(r => {
+    const next = occurrencesBetween(r, today, '9999')[0];
+    if (!next) return []; // gestopt
+    const left = (Date.parse(next) - Date.parse(today)) / 864e5 / (r.every * 365.25 / 12);
+    return [{ r, next, month: Math.round(r.amount_cents / r.every), ready: Math.round(r.amount_cents * Math.min(1, Math.max(0, 1 - left))) }];
+  }).sort((a, b) => a.next.localeCompare(b.next));
+  const sum = key => rows.reduce((n, x) => n + x[key], 0);
+  return { rows, month: sum('month'), ready: sum('ready') };
 }

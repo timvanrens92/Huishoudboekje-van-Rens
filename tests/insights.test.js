@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { monthsBefore, unusual, shop, byShop, yearOverview, monthlyFit, goalDate } from '../src/insights.js';
+import { monthsBefore, unusual, shop, byShop, yearOverview, monthlyFit, goalDate, perYear, spreadCosts } from '../src/insights.js';
 
 // Alle bedragen zijn verzonnen.
 const x = (date, amount_cents, category_id = 'a', kind = 'uitgave', description = '') => ({ date, amount_cents, category_id, kind, description });
@@ -49,4 +49,17 @@ test('wanneer een doel gehaald is', () => {
   // 500 en 300 staan al opzij; het tweede doel vraagt nog 500, het derde daarna nog 1500.
   assert.deepEqual(goals.map(goal => goalDate(goal, goals, item)), ['gehaald', '2026-02', '2026-03', null]);
   assert.equal(goalDate(goals[1], [goals[1]], item), 'genoeg');
+});
+
+test('kosten per jaar en opzij zetten', () => {
+  const r = (amount_cents, every, unit, start_date, more) => ({ kind: 'uitgave', amount_cents, every, unit, start_date, ...more });
+  assert.deepEqual([r(1000, 1, 'month'), r(1000, 4, 'week'), r(1000, 12, 'month')].map(perYear), [12000, 13000, 1000]);
+  const got = spreadCosts([
+    r(12000, 12, 'month', '2025-07-01'), r(3000, 3, 'month', '2026-06-01'), r(1000, 1, 'month', '2026-01-01'),
+    r(9000, 12, 'month', '2025-02-01', { end_date: '2026-03-01' }), r(6000, 6, 'month', '2026-02-01', { kind: 'inkomst' }), r(2400, 12, 'month', '2028-01-01'),
+  ], '2026-06-30');
+  assert.deepEqual(got.rows.map(x => [x.next, x.month]), [['2026-07-01', 1000], ['2026-09-01', 1000], ['2028-01-01', 200]]);
+  assert.ok(got.rows[0].ready > 11900 && got.rows[1].ready > 900 && got.rows[1].ready < 1000);
+  assert.equal(got.rows[2].ready, 0); // begint pas over meer dan een jaar
+  assert.equal(got.month, 2200);
 });

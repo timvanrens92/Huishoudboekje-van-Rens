@@ -9,7 +9,7 @@ import {
 import { prepareTransfers, historyOf, paidAfter } from './transfers.js';
 import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports, importDue, suggestedCategories } from './import.js';
 import { potForecast, byPeriod, parseRate } from './pots.js';
-import { unusual, byShop, yearOverview, monthlyFit, goalDate } from './insights.js';
+import { unusual, byShop, yearOverview, monthlyFit, goalDate, perYear, spreadCosts } from './insights.js';
 import { findRecurring, priceChanges, newAmounts } from './recurring.js';
 import { pdfPages, readRaboPdf } from './rabopdf.js';
 
@@ -21,7 +21,7 @@ const TABLES = ['categories', 'recurring', 'transactions', 'accounts', 'transfer
 const today = () => isoDate(new Date());
 const emptyState = () => ({
   user: null, members: [], categories: [], recurring: [], transactions: [], accounts: [], transfers: [], goals: [],
-  tab: 'overzicht', month: monthOf(today()), ahead: shiftMonth(monthOf(today()), 1), span: 'maand', aheadView: 'geld', pot: '', potUnit: 'maand', potAt: '', search: '', category: '', person: '',
+  tab: 'overzicht', month: monthOf(today()), ahead: shiftMonth(monthOf(today()), 1), span: 'maand', everywhere: false, fixedView: 'lijst', aheadView: 'geld', pot: '', potUnit: 'maand', potAt: '', search: '', category: '', person: '',
 });
 let S = emptyState();
 let channel = null;
@@ -230,12 +230,13 @@ const setWidths = root => { for (const el of root.querySelectorAll('[data-width]
 /* ---------- schermen ---------- */
 function render() {
   if (!S.user) return;
-  const title = { rekeningen: 'Rekeningen en potjes', voorspelling: 'Voorspelling', vast: 'Vaste posten', categorieen: 'Categorieën' }[S.tab];
+  const everywhere = S.tab === 'boekingen' && S.everywhere;
+  const title = { boekingen: everywhere && 'Alle maanden', rekeningen: 'Rekeningen en potjes', voorspelling: 'Voorspelling', vast: 'Vaste posten', categorieen: 'Categorieën' }[S.tab];
   const yearly = S.tab === 'overzicht' && S.span === 'jaar';
-  $('monthTitle').textContent = title ?? (yearly ? S.month.slice(0, 4) : monthLabel(S.month));
+  $('monthTitle').textContent = title || (yearly ? S.month.slice(0, 4) : monthLabel(S.month));
   document.querySelectorAll('[data-act=month]').forEach((b, i) => b.setAttribute('aria-label', `${['Vorig', 'Volgend'][i]}${yearly ? ' jaar' : 'e maand'}`));
   document.querySelector('.month').classList.toggle('plain', !!title);
-  document.querySelector('.fab').hidden = !!title;
+  document.querySelector('.fab').hidden = !!title && !everywhere;
   for (const b of document.querySelectorAll('nav button')) {
     b.toggleAttribute('aria-current', b.dataset.tab === S.tab);
   }
@@ -576,6 +577,54 @@ function fitBlock() {
     <p class="muted">Gemiddeld ${f.basis.length === 1 ? `over alleen ${monthLabel(f.basis[0])}, dus nog een ruwe schatting` : `over ${f.basis.length} maanden (${monthLabel(f.basis[0])} t/m ${monthLabel(f.basis.at(-1))})`}. Eenmalige bedragen tellen hier wel mee.</p></section>`;
 }
 
+/* ---------- vaste posten ---------- */
+function fixedList() {
+  const sum = totals(S.recurring.filter(r => !r.end_date || r.end_date >= today())
+    .map(r => ({ kind: r.kind, amount_cents: perMonth(r) })));
+  const block = (kind, title) => {
+    const list = S.recurring.filter(r => r.kind === kind).sort((a, b) => b.amount_cents - a.amount_cents);
+    return list.length ? `<section><div class="head"><h2>${title}</h2><span class="muted num">${formatAmount(sum[kind])} per maand</span></div>
+      <div class="list">${list.map(r => {
+        const next = occurrencesBetween(r, today(), '9999')[0];
+        const change = priceChanges(r, S.transactions, S.recurring)[0];
+        const recent = change && change.date > `${shiftMonth(monthOf(today()), -12)}-01`;
+        return `<button class="item" data-act="edit-rec" data-id="${r.id}"><span><strong>${esc(r.description || categoryName(r.category_id))}</strong>
+          <span class="muted">${periodName(r)}, ${next ? `volgende ${shortDate(next)}` : 'gestopt'}</span>${recent ? changeText(kind, change) : ''}</span>${signed(r)}</button>`;
+      }).join('')}</div></section>` : '';
+  };
+  const found = foundRecurring();
+  const skipped = skippedIds().size;
+  return `${found.length ? `<section><div class="expect stack"><p><b>${found.length === 1 ? '1 vaste post' : `${found.length} vaste posten`} herkend</b> in je boekingen.</p>
+      <button class="btn" data-act="found-rec">Bekijken en toevoegen</button></div></section>` : ''}
+    <section><p class="muted">Huur, abonnementen, salaris: ze worden op hun datum vanzelf geboekt. De app herkent ze ook zelf in wat je importeert.</p>
+      ${skipped ? '<button class="link" data-act="unskip-rec">Overgeslagen vaste posten weer voorstellen</button>' : ''}
+      <button class="btn" data-act="new-rec">Vaste post toevoegen</button></section>
+    ${block('uitgave', 'Vaste lasten')}${block('inkomst', 'Vaste inkomsten')}`;
+}
+
+/** Alle vaste lasten met wat ze per jaar kosten, en wat je opzij zet voor wat niet elke maand komt. */
+function fixedYear() {
+  const list = S.recurring.filter(r => r.kind === 'uitgave' && (!r.end_date || r.end_date >= today())).sort((a, b) => perYear(b) - perYear(a));
+  const found = foundRecurring().filter(f => f.values.kind === 'uitgave').length;
+  const more = found ? `<section><div class="expect stack"><p><b>${found === 1 ? '1 vaste last' : `${found} vaste lasten`} herkend</b> maar nog niet toegevoegd, dus nog niet meegeteld.</p>
+      <button class="btn" data-act="found-rec">Bekijken en toevoegen</button></div></section>` : '';
+  if (!list.length) return `${more}<section><p class="empty">Je hebt nog geen vaste lasten. Voeg ze toe, dan zie je hier wat ze per jaar kosten.</p><button class="btn" data-act="new-rec">Vaste post toevoegen</button></section>`;
+  const name = r => esc(r.description || categoryName(r.category_id));
+  const year = list.reduce((n, r) => n + perYear(r), 0);
+  const spread = spreadCosts(list, today());
+  return `<section><div class="hero"><span class="muted">Vaste lasten per jaar</span><b>${formatAmount(year)}</b></div>
+      <p class="muted">Gemiddeld ${formatAmount(Math.round(year / 12))} per maand.</p></section>${more}
+    <section><h2>Opzij zetten</h2>
+      ${spread.rows.length ? `<p class="expect">Zet <b class="num">${formatAmount(spread.month)}</b> per maand opzij voor kosten die niet elke maand komen. Om op schema te liggen hoort er nu ongeveer <b class="num">${formatAmount(spread.ready)}</b> voor klaar te staan.</p>
+      <div class="list">${spread.rows.map(({ r, next, month }) => `<button class="item" data-act="edit-rec" data-id="${r.id}"><span><strong>${name(r)}</strong>
+        <span class="muted">${formatAmount(r.amount_cents)} op ${shortDate(next)}</span></span><span class="num">${formatAmount(month)}<span class="muted"> p.m.</span></span></button>`).join('')}</div>`
+        : `<p class="muted">Betaal je iets per kwartaal, half jaar of jaar, zoals gemeentelijke heffingen of een verzekering? Voeg het toe als vaste post, dan rekent de app uit wat je er per maand voor opzij zet.</p>
+      <button class="btn ghost" data-act="new-rec">Vaste post toevoegen</button>`}</section>
+    <section><h2>Alles op een rij</h2><div class="list">${list.map(r => `<button class="item" data-act="edit-rec" data-id="${r.id}"><span><strong>${name(r)}</strong>
+      <span class="muted">${formatAmount(r.amount_cents)}, ${periodName(r).toLowerCase()}<br>${esc(categoryName(r.category_id))}</span></span><span class="num">${formatAmount(perYear(r))}</span></button>`).join('')}</div>
+      <p class="muted">Tik op een vaste last om hem aan te passen of te stoppen.</p></section>`;
+}
+
 const VIEWS = {
   overzicht() {
     return segButtons('span', 'Periode', [['maand', 'Maand'], ['jaar', 'Jaar']], S.span) + (S.span === 'jaar' ? yearView() : monthView());
@@ -583,9 +632,9 @@ const VIEWS = {
 
   boekingen() {
     const options = (list, current) => list.map(([v, n]) => `<option value="${esc(v)}"${v === current ? ' selected' : ''}>${esc(n)}</option>`).join('');
-    return `<section>
+    return `<section>${segButtons('everywhere', 'Waar zoeken', [['', monthLabel(S.month, { month: 'long' }).replace(/^./, c => c.toUpperCase())], ['1', 'Alle maanden']], S.everywhere ? '1' : '')}
       <div class="filters">
-        <input id="fSearch" type="search" placeholder="Zoek in ${monthLabel(S.month, { month: 'long' })}" aria-label="Zoeken" value="${esc(S.search)}">
+        <input id="fSearch" type="search" placeholder="Zoek in ${S.everywhere ? 'alle maanden' : monthLabel(S.month, { month: 'long' })}" aria-label="Zoeken" value="${esc(S.search)}">
         <select id="fCategory" aria-label="Categorie">${options([['', 'Alle categorieën'], ...[...S.categories].sort(byName).map(c => [c.id, c.kind === 'inkomst' ? `${c.name} (inkomst)` : c.name])], S.category)}</select>
         <select id="fPerson" aria-label="Van wie">${options([['', 'Iedereen'], ...S.members.map(m => [m.email, m.name]), ['samen', 'Samen']], S.person)}</select>
       </div></section><section id="results">${results()}</section>`;
@@ -629,27 +678,7 @@ const VIEWS = {
     return `${aheadSwitch()}${S.aheadView === 'potjes' ? potsAhead() : moneyAhead()}`;
   },
   vast() {
-    const sum = totals(S.recurring.filter(r => !r.end_date || r.end_date >= today())
-      .map(r => ({ kind: r.kind, amount_cents: perMonth(r) })));
-    const block = (kind, title) => {
-      const list = S.recurring.filter(r => r.kind === kind).sort((a, b) => b.amount_cents - a.amount_cents);
-      return list.length ? `<section><div class="head"><h2>${title}</h2><span class="muted num">${formatAmount(sum[kind])} per maand</span></div>
-        <div class="list">${list.map(r => {
-          const next = occurrencesBetween(r, today(), '9999')[0];
-          const change = priceChanges(r, S.transactions, S.recurring)[0];
-          const recent = change && change.date > `${shiftMonth(monthOf(today()), -12)}-01`;
-          return `<button class="item" data-act="edit-rec" data-id="${r.id}"><span><strong>${esc(r.description || categoryName(r.category_id))}</strong>
-            <span class="muted">${periodName(r)}, ${next ? `volgende ${shortDate(next)}` : 'gestopt'}</span>${recent ? changeText(kind, change) : ''}</span>${signed(r)}</button>`;
-        }).join('')}</div></section>` : '';
-    };
-    const found = foundRecurring();
-    const skipped = skippedIds().size;
-    return `${found.length ? `<section><div class="expect stack"><p><b>${found.length === 1 ? '1 vaste post' : `${found.length} vaste posten`} herkend</b> in je boekingen.</p>
-        <button class="btn" data-act="found-rec">Bekijken en toevoegen</button></div></section>` : ''}
-      <section><p class="muted">Huur, abonnementen, salaris: ze worden op hun datum vanzelf geboekt. De app herkent ze ook zelf in wat je importeert.</p>
-        ${skipped ? '<button class="link" data-act="unskip-rec">Overgeslagen vaste posten weer voorstellen</button>' : ''}
-        <button class="btn" data-act="new-rec">Vaste post toevoegen</button></section>
-      ${block('uitgave', 'Vaste lasten')}${block('inkomst', 'Vaste inkomsten')}`;
+    return segButtons('fixed-view', 'Vaste posten', [['lijst', 'Vaste posten'], ['jaar', 'Kosten per jaar']], S.fixedView) + (S.fixedView === 'jaar' ? fixedYear() : fixedList());
   },
 
   categorieen() {
@@ -662,20 +691,22 @@ const VIEWS = {
   },
 };
 
+const MOST = 200; // meer regels tegelijk maakt de telefoon traag
 function results() {
   const q = S.search.trim().toLowerCase();
-  const list = inMonth(S.month)
+  const list = (S.everywhere ? S.transactions : inMonth(S.month))
     .filter(t => (!S.category || t.category_id === S.category)
       && (!S.person || (t.paid_by ?? 'samen') === S.person)
       && (!q || `${t.description} ${categoryName(t.category_id)} ${amountInput(t.amount_cents)}`.toLowerCase().includes(q)))
     .sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at));
-  if (!list.length) return `<p class="empty">${q || S.category || S.person ? 'Niets gevonden met deze filters.' : 'Nog geen boekingen deze maand.'}</p>`;
+  if (!list.length) return `<p class="empty">${q || S.category || S.person ? 'Niets gevonden met deze filters.' : S.everywhere ? 'Nog geen boekingen.' : 'Nog geen boekingen deze maand.'}</p>`;
   const t = totals(list);
-  const days = Map.groupBy ? Map.groupBy(list, x => x.date)
-    : list.reduce((m, x) => m.set(x.date, [...(m.get(x.date) || []), x]), new Map());
-  return `<p class="muted num">${formatAmount(t.inkomst)} in, ${formatAmount(t.uitgave)} uit</p>${[...days].map(([d, rows]) => `<div><h3 class="day">${dayLabel(d)}</h3>
+  const shown = list.slice(0, MOST);
+  const days = Map.groupBy ? Map.groupBy(shown, x => x.date)
+    : shown.reduce((m, x) => m.set(x.date, [...(m.get(x.date) || []), x]), new Map());
+  return `<p class="muted num">${formatAmount(t.inkomst)} in, ${formatAmount(t.uitgave)} uit${S.everywhere ? `, ${list.length === 1 ? '1 boeking' : `${list.length} boekingen`}` : ''}</p>${[...days].map(([d, rows]) => `<div><h3 class="day">${dayLabel(d)}${S.everywhere ? ` ${d.slice(0, 4)}` : ''}</h3>
     <div class="list">${rows.map(x => `<button class="item" data-act="edit-tx" data-id="${x.id}">
-      <span><strong>${esc(x.description || categoryName(x.category_id))}</strong><span class="muted">${esc(categoryName(x.category_id))}, ${esc(memberName(x.paid_by))}${x.recurring_id ? ', vast' : ''}</span></span>${signed(x)}</button>`).join('')}</div></div>`).join('')}`;
+      <span><strong>${esc(x.description || categoryName(x.category_id))}</strong><span class="muted">${esc(categoryName(x.category_id))}, ${esc(memberName(x.paid_by))}${x.recurring_id ? ', vast' : ''}</span></span>${signed(x)}</button>`).join('')}</div></div>`).join('')}${list.length > MOST ? `<p class="muted">Je ziet de nieuwste ${MOST}. Zoek preciezer om oudere boekingen te zien.</p>` : ''}`;
 }
 
 /* ---------- vensters ---------- */
@@ -1202,7 +1233,7 @@ function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
       dialog.close();
       if (added) {
         S.month = monthOf(add.reduce((d, t) => (t.date > d ? t.date : d), ''));
-        Object.assign(S, { search: '', category: '', person: '' });
+        Object.assign(S, { everywhere: false, search: '', category: '', person: '' });
         goTab('boekingen');
       } else if (transfers.length) goTab('rekeningen');
       else render();
@@ -1305,7 +1336,9 @@ const ACTIONS = {
   'pick-pot': el => { S.pot = el.dataset.value; render(); $('potTop').scrollIntoView(); },
   'one-off': el => oneOffForm(find('accounts', el)),
   'edit-ahead': el => aheadForm(find('accounts', el)),
-  'show-category': el => { Object.assign(S, { category: el.dataset.id, search: '', person: '' }); goTab('boekingen'); },
+  everywhere: el => { S.everywhere = !!el.dataset.value; render(); },
+  'fixed-view': el => { S.fixedView = el.dataset.value; render(); },
+  'show-category': el => { Object.assign(S, { everywhere: false, category: el.dataset.id, search: '', person: '' }); goTab('boekingen'); },
   'new-tx': () => transactionForm(),
   'edit-tx': el => transactionForm(find('transactions', el)),
   'new-rec': () => recurringForm(),
