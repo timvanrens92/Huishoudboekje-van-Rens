@@ -684,6 +684,14 @@ function importDialog() {
   });
 }
 
+const PAYERS = 'import-betalers';
+function savedPayers() {
+  try { return JSON.parse(localStorage.getItem(PAYERS)) ?? {}; } catch { return {}; }
+}
+function savePayers(payers) {
+  try { localStorage.setItem(PAYERS, JSON.stringify(payers)); } catch { /* opslag uit of vol: dan niet onthouden */ }
+}
+
 function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
   const accounts = [...new Set(rows.map(r => r.account))];
   known += moved.known;
@@ -695,8 +703,16 @@ function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
   if (!matches.length && !groups.length && !moved.groups.length && !moved.links.length) {
     return openDialog('Niets nieuws', `<div class="stack">${notes || '<p>Er staan geen transacties in dit bestand.</p>'}<button class="btn" data-act="close">Sluiten</button></div>`);
   }
-  const people = accounts.map((a, i) => `<label>Rekening op ${esc(a.slice(-4))} is van <select name="account-${i}"><option value="">Samen</option>${
-    S.members.map(m => `<option value="${esc(m.email)}">${esc(m.name)}</option>`).join('')}</select></label>`).join('');
+  const ownAccount = a => S.accounts.find(x => x.iban === a);
+  const label = a => (ownAccount(a) ? esc(ownAccount(a).name) : `Rekening op ${esc(a.slice(-4))}`);
+  // Alleen rekeningen met boekingen; overboekingen naar een spaarrekening hebben geen betaler.
+  const paying = accounts.filter(a => groups.some(g => g.rows.some(r => r.account === a)) || matches.some(m => m.row.account === a));
+  const payerId = a => ownAccount(a)?.id ?? a.slice(-4); // geen volledig rekeningnummer op het toestel bewaren
+  const payers = savedPayers();
+  const people = paying.length ? `<details><summary>Wie betaalt van welke rekening? (mag je overslaan)</summary><div class="stack">
+    <p class="muted">Dit zet de naam bij de boekingen, zodat je per persoon kunt filteren. De app onthoudt het op dit apparaat.</p>${
+    paying.map((a, i) => `<label>${label(a)} <select name="account-${i}"><option value="">Samen</option>${
+      S.members.map(m => `<option value="${esc(m.email)}"${payers[payerId(a)] === m.email ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>`).join('')}</div></details>` : '';
   const sum = rows => ({ kind: rows[0].kind, amount_cents: rows.reduce((n, r) => n + r.amount_cents, 0) });
   const NEW = 'new:'; // categorie die pas bij het importeren wordt aangemaakt
   const fresh = kind => [...new Set([...groups.filter(g => g.kind === kind && !g.skip && g.new_category).map(g => g.new_category), ...suggestedCategories(kind)])]
@@ -715,7 +731,7 @@ function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
     return `${shortDate(dates[0])} t/m ${shortDate(dates.at(-1))}`;
   };
   const total = totals(rows);
-  const summary = `<div class="expect">${accounts.map(a => `<p><b>Rekening op ${esc(a.slice(-4))}</b>, ${period(a)}</p>`).join('')}
+  const summary = `<div class="expect">${accounts.map(a => `<p><b>${label(a)}</b>, ${period(a)}</p>`).join('')}
     <p class="num">${count(rows.length, 'regel', 'regels')}, ${formatAmount(total.inkomst)} in, ${formatAmount(total.uitgave)} uit</p></div>`;
   const doubt = doubts.length ? `<div class="notice" role="alert"><b>Klopt dit bestand wel?</b><ul>${doubts.map(d => `<li>${esc(d)}</li>`).join('')}</ul></div>
     <label class="sure"><input type="checkbox" name="sure" required> Ik heb het gecontroleerd en wil toch importeren</label>` : '';
@@ -739,7 +755,7 @@ function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
     const import_id = crypto.randomUUID(); // hiermee is deze import later in zijn geheel terug te draaien
     const toTransaction = (r, category_id) => ({
       kind: r.kind, amount_cents: r.amount_cents, category_id, date: r.date, description: r.description,
-      paid_by: v[`account-${accounts.indexOf(r.account)}`] || null, import_key: r.import_key, import_id,
+      paid_by: v[`account-${paying.indexOf(r.account)}`] || null, import_key: r.import_key, import_id,
     });
     try {
       for (const [i, g] of groups.entries()) {
@@ -779,6 +795,7 @@ function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
         rows.forEach(r => put('transactions', r));
         added += rows.length;
       }
+      savePayers({ ...payers, ...Object.fromEntries(paying.map((a, i) => [payerId(a), v[`account-${i}`]])) });
       dialog.close();
       if (added) {
         S.month = monthOf(add.reduce((d, t) => (t.date > d ? t.date : d), ''));
