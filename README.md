@@ -7,7 +7,7 @@ Een gedeeld huishoudboekje voor twee, op de telefoon en de computer.
 - **Rekeningen en potjes**: wat er op elke rekening en in elk potje staat. De saldo's werk je zelf bij, in één scherm. Per potje zie je wat erin en eruit ging en wat er daarna waarschijnlijk van betaald is.
 - **Voorspelling**: wat er deze en de komende vijf maanden naar verwachting in en uit gaat, op basis van je vaste posten en het gemiddelde van de afgelopen maanden, en wat er dan op je betaalrekeningen staat.
 - **Vast**: huur, abonnementen en salaris worden op hun datum vanzelf geboekt (per week, 4 weken, maand, kwartaal, half jaar of jaar). De app herkent ze zelf in je boekingen en stelt ze voor; jij kiest wat erbij komt.
-- **Budget**: een bedrag per maand per categorie, met een balk die laat zien hoeveel er nog is.
+- **Categorieën**: toevoegen, hernoemen en verwijderen.
 - **Importeren van je bank**: lees CSV-bestanden van Rabobank en RegioBank (nu ASN Bank) of PDF-afschriften van Rabobank in via het menu.
 - Jullie zien elkaars wijzigingen live, en je kunt alles downloaden voor Excel.
 
