@@ -7,6 +7,7 @@ Een gedeeld huishoudboekje voor twee, op de telefoon en de computer.
 - **Rekeningen en potjes**: wat er op elke rekening en in elk potje staat. De saldo's werk je zelf bij, in één scherm. Per potje zie je wat erin en eruit ging en wat er daarna waarschijnlijk van betaald is.
 - **Doelen**: spaar voor iets met geld dat al in een potje staat. Je zet een deel van het potje opzij en ziet hoeveel er nog vrij is. Het geld blijft bij de bank in dat potje staan.
 - **Voorspelling**: wat er deze en de komende vijf maanden naar verwachting in en uit gaat, op basis van je vaste posten en het gemiddelde van de afgelopen maanden, en wat er dan op je betaalrekeningen staat.
+- **Verloop van potjes en sparen** (bij Voorspelling): hoe elke spaarrekening en elk potje zich naar verwachting ontwikkelt, per maand, kwartaal of jaar, met rente. De app schat het bedrag per maand uit je overboekingen; je kunt het ook zelf invullen. De rente vul je per spaarrekening in, met schijven als je bank die heeft.
 - **Vast**: huur, abonnementen en salaris worden op hun datum vanzelf geboekt (per week, 4 weken, maand, kwartaal, half jaar of jaar). De app herkent ze zelf in je boekingen en stelt ze voor; jij kiest wat erbij komt. Is een bedrag het afgelopen jaar gestegen of gedaald, dan staat dat erbij.
 - **Categorieën**: toevoegen, hernoemen en verwijderen.
 - **Importeren van je bank**: lees CSV-bestanden van Rabobank en RegioBank (nu ASN Bank) of PDF-afschriften van Rabobank in via het menu.

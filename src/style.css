@@ -84,6 +84,8 @@ nav [aria-current]{color:var(--accent)}
 .chart .hit{fill:transparent;stroke:none;cursor:pointer}
 .chart g:hover .hit,.chart g:focus-visible .hit{fill:var(--ink);fill-opacity:.06}
 .chart g:focus{outline:none}
+.chart .line{stroke:var(--accent)} .chart .area{fill:var(--accent);fill-opacity:.12;stroke:none}
+.chart .dot{fill:var(--accent);stroke:var(--bg);stroke-width:2}
 .legend{display:flex;gap:16px;font-size:14px;color:var(--muted)}
 details summary{color:var(--accent);font-weight:650;font-size:14px;padding:10px 0;cursor:pointer}
 table{width:100%;border-collapse:collapse;font-size:14px}
@@ -124,6 +126,11 @@ fieldset{border:0;margin:0;padding:0;min-width:0}
 .seg span{display:block;padding:10px;border-radius:9px}
 .seg input:checked+span{background:var(--surface)}
 .seg input:focus-visible+span{outline:2px solid var(--accent)}
+.seg button{min-height:44px;padding:6px 8px;border:0;border-radius:9px;background:none;font-weight:600;font-size:14px}
+.seg.n3{grid-template-columns:repeat(3,1fr)}
+.seg [aria-pressed=true]{background:var(--surface)}
+.item[aria-current]{background:var(--soft)}
+#potTop{scroll-margin-top:12px}
 input.amount{height:64px;font-size:32px;font-weight:700}
 .actions{display:grid;gap:8px;margin-top:4px}
 input[type=file]{height:auto;padding:12px}
