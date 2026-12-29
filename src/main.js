@@ -8,6 +8,7 @@ import {
 } from './lib.js';
 import { prepareTransfers, historyOf, paidAfter } from './transfers.js';
 import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports, suggestedCategories } from './import.js';
+import { findRecurring } from './recurring.js';
 import { pdfPages, readRaboPdf } from './rabopdf.js';
 
 const URL_ = import.meta.env.VITE_SUPABASE_URL;
@@ -371,7 +372,12 @@ const VIEWS = {
             <span class="muted">${periodName(r)}, ${next ? `volgende ${shortDate(next)}` : 'gestopt'}</span></span>${signed(r)}</button>`;
         }).join('')}</div></section>` : '';
     };
-    return `<section><p class="muted">Huur, abonnementen, salaris: ze worden op hun datum vanzelf geboekt.</p>
+    const found = foundRecurring();
+    const skipped = skippedIds().size;
+    return `${found.length ? `<section><div class="expect stack"><p><b>${found.length === 1 ? '1 vaste post' : `${found.length} vaste posten`} herkend</b> in je boekingen.</p>
+        <button class="btn" data-act="found-rec">Bekijken en toevoegen</button></div></section>` : ''}
+      <section><p class="muted">Huur, abonnementen, salaris: ze worden op hun datum vanzelf geboekt. De app herkent ze ook zelf in wat je importeert.</p>
+        ${skipped ? '<button class="link" data-act="unskip-rec">Overgeslagen vaste posten weer voorstellen</button>' : ''}
         <button class="btn" data-act="new-rec">Vaste post toevoegen</button></section>
       ${block('uitgave', 'Vaste lasten')}${block('inkomst', 'Vaste inkomsten')}`;
   },
@@ -494,9 +500,54 @@ function recurringForm(row) {
     },
     saved: refresh,
     async onDelete() {
+      skipRecurring(S.transactions.filter(t => t.recurring_id === row.id)); // anders stelt de app hem meteen weer voor
       await remove('recurring', row.id);
       for (const t of S.transactions) if (t.recurring_id === row.id) t.recurring_id = null;
     },
+  });
+}
+
+// Wat je niet als vaste post wilt, onthoudt dit apparaat; alleen id's van boekingen, geen namen of bedragen.
+const SKIPPED = 'vast-overgeslagen';
+function skippedIds() {
+  try { return new Set(JSON.parse(localStorage.getItem(SKIPPED))); } catch { return new Set(); }
+}
+function skipRecurring(list) {
+  try { localStorage.setItem(SKIPPED, JSON.stringify([...new Set([...skippedIds(), ...list.map(t => t.id)])])); } catch { /* opslag uit of vol: dan niet onthouden */ }
+}
+function unskipRecurring() {
+  try { localStorage.removeItem(SKIPPED); } catch { /* opslag uit: er is niets onthouden */ }
+  render();
+}
+const foundRecurring = () => findRecurring(S.transactions, S.recurring, S.categories, skippedIds());
+
+/** Herkende vaste posten; wat aangevinkt blijft, wordt toegevoegd. */
+function foundDialog() {
+  const found = foundRecurring().map(f => ({ ...f, id: crypto.randomUUID() })); // vast id, dus opnieuw proberen geeft geen dubbele
+  if (!found.length) return;
+  const row = ({ values: v, transactions: list, varies }, i) => `<label class="pick check"><input type="checkbox" name="rec-${i}" checked>
+    <span><span class="row"><strong>${esc(v.description)}</strong>${signed(v)}</span>
+    <span class="muted">${periodName(v)}, ${esc(categoryName(v.category_id))}. ${list.length === 1 ? 'Gezien op' : `${list.length} keer gezien, laatst op`} ${shortDate(list.at(-1).date)}${varies ? '. Het bedrag wisselt' : ''}</span></span></label>`;
+  const block = (title, text, sure) => (found.some(f => f.sure === sure)
+    ? `<div><h3>${title}</h3><p class="muted">${text}</p><div class="list">${found.map((f, i) => (f.sure === sure ? row(f, i) : '')).join('')}</div></div>` : '');
+  openDialog('Vaste posten herkend', `<form>
+    <p>Haal het vinkje weg bij wat geen vaste post is. De app stelt het dan niet meer voor.</p>
+    ${block('Komt steeds terug', 'Deze betalingen zag de app met een vast ritme.', true)}
+    ${block('Waarschijnlijk elke maand', 'Hiervan is nog maar één betaling gezien. De app gaat af op de naam en de categorie.', false)}
+    <p class="muted">Is er sinds de laatste keer alweer een betaling geweest, dan vult de app die aan. Bij je volgende import wordt die gekoppeld en niet dubbel geboekt.</p>
+    <button class="btn">Toevoegen</button></form>`);
+  dialog.scrollTop = 0;
+  onSubmit(dialog.querySelector('form'), async v => {
+    show('dialogMsg', '');
+    const add = found.filter((f, i) => v[`rec-${i}`]);
+    try {
+      if (add.length) await run(sb.from('recurring').upsert(add.map(f => ({ id: f.id, ...f.values })), { onConflict: 'id', ignoreDuplicates: true }));
+      for (const f of add) await run(sb.from('transactions').update({ recurring_id: f.id }).in('id', f.transactions.map(t => t.id)));
+    } catch (e) { show('dialogMsg', errorText(e)); return $('dialogMsg').scrollIntoView(); }
+    skipRecurring(found.filter(f => !add.includes(f)).flatMap(f => f.transactions));
+    dialog.close();
+    if (add.length) await refresh(); else render();
+    toast(add.length ? `${add.length === 1 ? '1 vaste post' : `${add.length} vaste posten`} toegevoegd` : 'Overgeslagen');
   });
 }
 
@@ -717,7 +768,7 @@ function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
     <label class="sure"><input type="checkbox" name="sure" required> Ik heb het gecontroleerd en wil toch importeren</label>` : '';
   const matchRow = ({ row, transaction: t }, i) => `<label class="pick check"><input type="checkbox" name="match-${i}" checked>
     <span><span class="row"><strong>${esc(row.description)}</strong>${signed(row)}</span>
-    <span class="muted">${shortDate(row.date)}. Staat er al als ${esc(t.description || categoryName(t.category_id))}, ${shortDate(t.date)}</span></span></label>`;
+    <span class="muted">${shortDate(row.date)}. Staat er al als ${esc(t.description || categoryName(t.category_id))}, ${shortDate(t.date)}${row.amount_cents === t.amount_cents ? '' : `. Het bedrag wordt aangepast, was ${formatAmount(t.amount_cents)}`}</span></span></label>`;
   const transferRow = (g, i) => `<label class="pick"><span class="row"><strong>${esc(accountName(g.from_id))} naar ${esc(accountName(g.to_id))}</strong><span class="num">${formatAmount(g.items.reduce((n, t) => n + t.amount_cents, 0))}</span></span>
     <span class="muted">${g.items.length === 1 ? shortDate(g.items[0].date) : `${g.items.length} keer`}${g.items[0].description ? `, ${esc(g.items[0].description)}` : ''}</span>
     <select name="transfer-${i}" aria-label="${g.side ? 'Potje' : 'Vastleggen'}">${g.side
@@ -755,7 +806,7 @@ function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
     try {
       for (const { row, transaction } of link) {
         if (transaction.import_key) continue; // al geboekt uit een PDF of CSV
-        const rows = await run(sb.from('transactions').update({ import_key: row.import_key, import_id, import_linked: true }).eq('id', transaction.id).is('import_key', null).select());
+        const rows = await run(sb.from('transactions').update({ amount_cents: row.amount_cents, import_key: row.import_key, import_id, import_linked: true }).eq('id', transaction.id).is('import_key', null).select());
         rows.forEach(r => put('transactions', r));
       }
       for (const { id, key, value } of moved.links) await save('transfers', id, { [key]: value });
@@ -784,6 +835,7 @@ function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
       } else if (transfers.length) goTab('rekeningen');
       else render();
       toast([(added || !transfers.length) && count(added, 'boeking', 'boekingen'), transfers.length && count(transfers.length, 'overboeking', 'overboekingen')].filter(Boolean).join(' en ') + ' toegevoegd');
+      if (added) foundDialog();
     } catch (e) {
       show('dialogMsg', /import_/.test(e?.message) && e.code !== '23505'
         ? 'De database is nog niet bijgewerkt voor importeren. Voer supabase/schema.sql opnieuw uit in Supabase.' : errorText(e));
@@ -875,6 +927,8 @@ const ACTIONS = {
   'edit-tx': el => transactionForm(find('transactions', el)),
   'new-rec': () => recurringForm(),
   'edit-rec': el => recurringForm(find('recurring', el)),
+  'found-rec': foundDialog,
+  'unskip-rec': unskipRecurring,
   'new-cat': () => categoryForm(),
   'edit-cat': el => categoryForm(find('categories', el)),
   'new-account': () => accountForm(),

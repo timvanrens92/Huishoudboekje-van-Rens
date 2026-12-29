@@ -1,0 +1,79 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { findRecurring } from '../src/recurring.js';
+import { forecast } from '../src/lib.js';
+import { prepare } from '../src/import.js';
+
+// Alles hieronder is verzonnen.
+const categories = ['Wonen', 'Verzekeringen', 'Boodschappen', 'Overig', 'Salaris', 'Energie en water'].map(name => ({ id: name, name, kind: name === 'Salaris' ? 'inkomst' : 'uitgave' }));
+let n = 0;
+const tx = (date, description, amount_cents, category_id = 'Overig') => ({
+  id: `t${++n}`, kind: category_id === 'Salaris' ? 'inkomst' : 'uitgave', date, description, amount_cents, category_id, paid_by: null, recurring_id: null, import_key: `k${n}`,
+});
+const find = (list, recurring = [], ignored) => findRecurring(list, recurring, categories, ignored);
+const brief = list => list.map(f => [f.values.description, f.values.amount_cents, `${f.values.every}-${f.values.unit}`, f.sure]);
+const winkel = (from, until) => [tx(from, 'Losse winkel', 111), tx(until, 'Losse winkel', 222)];
+
+test('ritme herkennen', () => {
+  const list = [
+    ...winkel('2025-11-01', '2026-12-31'),
+    ...['2026-10-01', '2026-11-02', '2026-12-01'].map(d => tx(d, 'Vereniging', 1500)),
+    ...['2026-10-05', '2026-11-02', '2026-11-30', '2026-12-28'].map(d => tx(d, 'Vierweeks', 2000)),
+    ...['2026-07-10', '2026-10-09'].map(d => tx(d, 'Kwartaal', 3000)),
+    ...['2025-12-15', '2026-12-14'].map(d => tx(d, 'Jaarlijks', 4000)),
+    ...['2026-12-04', '2026-12-11', '2026-12-18', '2026-12-25'].map(d => tx(d, 'Wekelijks', 500)),
+  ];
+  assert.deepEqual(brief(find(list)), [['Jaarlijks', 4000, '12-month', true], ['Kwartaal', 3000, '3-month', true],
+    ['Vierweeks', 2000, '4-week', true], ['Vereniging', 1500, '1-month', true], ['Wekelijks', 500, '1-week', true]]);
+});
+
+test('gebruikelijke dag en al geboekt', () => {
+  const [f] = find([...winkel('2026-09-01', '2026-12-31'), ...['2026-10-01', '2026-11-01', '2026-11-30'].map(d => tx(d, 'Huisbaas', 90000, 'Wonen'))]);
+  assert.equal(f.values.start_date, '2026-12-01');
+  assert.equal(f.values.booked_until, '2026-12-01');
+});
+
+test('meerdere posten bij hetzelfde bedrijf, en een prijsverhoging', () => {
+  const list = ['2026-10', '2026-11', '2026-12'].flatMap((m, i) => [
+    tx(`${m}-03`, 'Verzekeraar', 5000, 'Verzekeringen'), tx(`${m}-03`, 'Verzekeraar', 5500, 'Verzekeringen'),
+    tx(`${m}-24`, 'Werkgever', 200000 + i * 1000, 'Salaris')]);
+  assert.deepEqual(brief(find(list)), [['Werkgever', 202000, '1-month', true], ['Verzekeraar', 5500, '1-month', true], ['Verzekeraar', 5000, '1-month', true]]);
+});
+
+test('winkelen, toeval en gestopte posten niet', () => {
+  assert.deepEqual(find([
+    ...winkel('2026-08-01', '2026-12-31'),
+    ...['2026-11-05', '2026-12-05'].map(d => tx(d, 'Supermarkt', 2500, 'Boodschappen')),
+    ...['2026-11-05', '2026-12-05'].map((d, i) => tx(d, 'Kennis', 2500 + i * 100)),
+    ...['2026-08-05', '2026-09-05', '2026-10-05'].map(d => tx(d, 'Opgezegd', 999)),
+    ...['2026-10-01', '2026-10-13', '2026-12-20'].map(d => tx(d, 'Onregelmatig', 700)),
+  ]), []);
+});
+
+test('na één maand een vermoeden, alleen bij wat bijna altijd vast is', () => {
+  const list = [...winkel('2026-11-01', '2026-11-30'), tx('2026-11-03', 'Huisbaas', 90000, 'Wonen'), tx('2026-11-04', 'Iets anders', 800)];
+  assert.deepEqual(brief(find(list)), [['Huisbaas', 90000, '1-month', false]]);
+  // Is er genoeg geschiedenis en kwam het maar één keer voor, dan is het geen vaste post.
+  assert.deepEqual(find([...list, tx('2026-08-01', 'Losse winkel', 5)]), []);
+});
+
+test('afgewezen of al vastgelegd', () => {
+  const list = [...winkel('2026-10-01', '2026-12-31'), ...['2026-11-03', '2026-12-03'].map(d => tx(d, 'Huisbaas', 90000, 'Wonen'))];
+  const [f] = find(list);
+  assert.deepEqual(find(list, [], new Set([list[2].id])), []); // ook als er later een maand bij komt
+  assert.deepEqual(find(list, [{ ...f.values, id: 'r' }]), []);
+});
+
+test('import koppelt een vaste post met een ander bedrag', () => {
+  const booked = (id, amount_cents) => ({ ...tx('2026-12-03', 'Verzekeraar', amount_cents, 'Verzekeringen'), id, import_key: null, recurring_id: id });
+  const row = amount_cents => ({ account: 'A', other: 'B', date: '2026-12-04', kind: 'uitgave', amount_cents, description: 'Verzekeraar', text: '', import_key: `n${amount_cents}` });
+  const { matches, groups } = prepare([row(5600), row(5500), row(9900)], [booked('a', 5500), booked('b', 5400)], categories);
+  assert.deepEqual(matches.map(m => [m.row.amount_cents, m.transaction.id]), [[5600, 'b'], [5500, 'a']]);
+  assert.equal(groups[0].rows[0].amount_cents, 9900);
+});
+
+test('voorspelling telt een iets ander bedrag niet dubbel', () => {
+  const vast = { kind: 'uitgave', amount_cents: 5000, category_id: 'Verzekeringen', description: 'Verzekeraar', every: 1, unit: 'month', start_date: '2026-11-03' };
+  const { months } = forecast([tx('2026-11-03', 'Verzekeraar', 4800, 'Verzekeringen'), tx('2026-11-04', 'Losse winkel', 100)], [vast], '2026-12-31', 2);
+  assert.equal(months[1].uitgave, 5100);
+});
