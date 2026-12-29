@@ -146,6 +146,11 @@ export function accountBalance(account, accounts) {
   return pots.length ? pots.reduce((n, p) => n + p.balance_cents, 0) : account.balance_cents;
 }
 
+/** Wat er op een rekening of potje nog niet voor een doel opzij staat; min als er meer opzij staat dan erop. */
+export function freeBalance(account, accounts, goals) {
+  return goals.reduce((n, g) => n - (g.account_id === account.id ? g.saved_cents : 0), accountBalance(account, accounts));
+}
+
 /**
  * Verwacht saldo aan het eind van elke maand uit forecast(). `balance` klopte op de dag `since`;
  * boekingen tot en met die dag zitten er al in en tellen dus niet nog eens mee.

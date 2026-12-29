@@ -4,7 +4,7 @@ import './style.css';
 import { createClient } from '@supabase/supabase-js';
 import {
   parseAmount, parseBalance, parseIban, formatAmount, formatRound, amountInput, isoDate, monthOf, shiftMonth,
-  occurrencesBetween, perMonth, totals, byCategory, forecast, accountBalance, balancesAhead, toCsv,
+  occurrencesBetween, perMonth, totals, byCategory, forecast, accountBalance, freeBalance, balancesAhead, toCsv,
 } from './lib.js';
 import { prepareTransfers, historyOf, paidAfter } from './transfers.js';
 import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports, suggestedCategories } from './import.js';
@@ -15,10 +15,10 @@ const URL_ = import.meta.env.VITE_SUPABASE_URL;
 const KEY = import.meta.env.VITE_SUPABASE_KEY;
 const sb = URL_ && KEY ? createClient(URL_, KEY) : null;
 
-const TABLES = ['categories', 'recurring', 'transactions', 'accounts', 'transfers'];
+const TABLES = ['categories', 'recurring', 'transactions', 'accounts', 'transfers', 'goals'];
 const today = () => isoDate(new Date());
 const emptyState = () => ({
-  user: null, members: [], categories: [], recurring: [], transactions: [], accounts: [], transfers: [],
+  user: null, members: [], categories: [], recurring: [], transactions: [], accounts: [], transfers: [], goals: [],
   tab: 'overzicht', month: monthOf(today()), ahead: shiftMonth(monthOf(today()), 1), search: '', category: '', person: '',
 });
 let S = emptyState();
@@ -182,6 +182,7 @@ const sumBalance = list => list.reduce((n, a) => n + balance(a), 0);
 const lastDate = list => list.reduce((d, a) => (a.balance_date > d ? a.balance_date : d), '');
 const money = cents => `<span class="num${cents < 0 ? ' over-text' : ''}">${formatAmount(cents)}</span>`;
 
+const free = a => freeBalance(a, S.accounts, S.goals);
 const accountName = id => S.accounts.find(a => a.id === id)?.name ?? 'Onbekend';
 /** Eén overboeking; vanuit een rekening of potje gezien staat er plus of min voor. */
 function transferItem(t, id) {
@@ -199,6 +200,22 @@ function transferItem(t, id) {
     ${into === out ? `<span class="num">${amount}</span>` : into ? `<span class="num plus">+ ${amount}</span>` : `<span class="num">− ${amount}</span>`}</button>`;
 }
 
+/* ---------- doelen ---------- */
+const goalsOf = id => S.goals.filter(g => !id || g.account_id === id).sort(byAdded);
+const goalTrack = g => `<span class="track"><i data-width="${Math.min(100, (g.saved_cents / g.target_cents) * 100).toFixed(1)}"></i></span>`;
+const goalLeft = g => (g.saved_cents >= g.target_cents ? 'Doel gehaald' : `nog ${formatAmount(g.target_cents - g.saved_cents)}`);
+const goalItem = g => `<button class="goal" data-act="show-goal" data-id="${g.id}">
+  <span class="row"><strong>${esc(g.name)}</strong><span class="num">${formatAmount(g.saved_cents)}</span></span>${goalTrack(g)}
+  <span class="row muted"><span>${goalLeft(g)}</span><span class="num">doel ${formatAmount(g.target_cents)}</span></span></button>`;
+const freeText = a => {
+  const left = free(a);
+  return left < 0 ? `<p class="over-text">Er staat ${formatAmount(-left)} meer opzij dan er in ${esc(a.name)} zit. Haal geld van een doel af of werk het saldo bij.</p>`
+    : `<p class="muted">Nog vrij in ${esc(a.name)}: <b class="num">${formatAmount(left)}</b></p>`;
+};
+/** Rekeningen en potjes waar een doel geld uit kan halen. */
+const goalSources = () => accountsOf('spaar').flatMap(a => (potsOf(a.id).length ? potsOf(a.id) : [a]));
+const setWidths = root => { for (const el of root.querySelectorAll('[data-width]')) el.style.width = `${el.dataset.width}%`; };
+
 /* ---------- schermen ---------- */
 function render() {
   if (!S.user) return;
@@ -214,7 +231,7 @@ function render() {
   const keep = $('view').contains(focused) && focused.id
     ? { id: focused.id, at: focused.tagName === 'INPUT' ? focused.selectionStart : null } : null;
   $('view').innerHTML = VIEWS[S.tab]();
-  for (const el of $('view').querySelectorAll('[data-width]')) el.style.width = `${el.dataset.width}%`;
+  setWidths($('view'));
   if (keep && $(keep.id)) {
     $(keep.id).focus({ preventScroll: true });
     if (keep.at != null) $(keep.id).setSelectionRange(keep.at, keep.at);
@@ -314,6 +331,10 @@ const VIEWS = {
         <button class="btn" data-act="balances">Saldo's bijwerken</button>
         <button class="btn ghost" data-act="new-account">Rekening toevoegen</button>
       </section>
+      ${goalSources().length ? `<section><h2>Doelen</h2>
+        ${S.goals.length ? `<div class="list">${goalsOf().map(goalItem).join('')}</div>${S.accounts.filter(a => goalsOf(a.id).length).map(freeText).join('')}`
+          : '<p class="muted">Spaar ergens voor met geld dat al in een potje staat. Je ziet per doel hoeveel er is en wat er in het potje nog vrij is.</p>'}
+        <button class="btn ghost" data-act="new-goal">Doel toevoegen</button></section>` : ''}
       ${KINDS.map(([kind, , title]) => {
         const list = accountsOf(kind);
         return list.length ? `<section><div class="head"><h2>${title}</h2><span class="muted num">${formatAmount(sumBalance(list))}</span></div>
@@ -594,7 +615,7 @@ function accountForm(row) {
       ${pots.length ? '<p class="muted">Het saldo van deze rekening is de som van de potjes.</p>' : balanceField('balance', 'Saldo', row?.balance_cents)}
       ${first ? '<p class="muted">Vanaf het eerste potje is het saldo van de rekening de som van de potjes. Maak dus ook een potje voor wat je vrij te besteden hebt.</p>' : ''}
       ${row?.id && row.kind === 'spaar' ? `<button class="btn ghost" type="button" data-act="new-pot" data-id="${row.id}">Potje toevoegen</button>` : ''}
-      ${row?.id && row.kind !== 'schuld' ? `<p class="muted">Verwijder je ${isPot ? 'dit potje' : 'deze rekening'}, dan verdwijnen de overboekingen${pots.length ? ' en potjes' : ''} die erbij horen ook.</p>` : ''}`,
+      ${row?.id && row.kind !== 'schuld' ? `<p class="muted">Verwijder je ${isPot ? 'dit potje' : 'deze rekening'}, dan verdwijnen de overboekingen${pots.length ? ', potjes' : ''} en doelen die erbij horen ook.</p>` : ''}`,
     values(v) {
       const out = { name: v.name.trim() };
       if (!out.name) return 'Vul een naam in.';
@@ -614,6 +635,7 @@ function accountForm(row) {
       await remove('accounts', row.id);
       S.accounts = S.accounts.filter(a => !gone.has(a.id));
       S.transfers = S.transfers.filter(t => !gone.has(t.from_id) && !gone.has(t.to_id));
+      S.goals = S.goals.filter(g => !gone.has(g.account_id));
     },
   });
 }
@@ -622,11 +644,75 @@ function accountDialog(a) {
   const pot = a.kind === 'potje';
   const list = historyOf(a.id, S.accounts, S.transfers);
   openDialog(esc(a.name), `<div class="stack"><div class="hero"><span class="muted">${pot ? `Potje in ${esc(accountName(a.parent_id))}` : 'Saldo'}</span><b>${formatAmount(balance(a))}</b></div>
+    ${goalsOf(a.id).length ? `<h3>Doelen</h3><div class="list">${goalsOf(a.id).map(goalItem).join('')}</div>${freeText(a)}` : ''}
     <button class="btn ghost" data-act="edit-account" data-id="${a.id}">${pot ? 'Potje' : 'Rekening'} aanpassen</button>
     ${a.kind === 'schuld' ? '' : `<button class="btn ghost" data-act="new-transfer" data-id="${a.id}">Overboeking toevoegen</button>
     <h3>Erin en eruit</h3>${list.length ? `<div class="list">${list.map(t => transferItem(t, a.id)).join('')}</div>`
       : '<p class="muted">Nog geen overboekingen van of naar deze plek.</p>'}`}</div>`);
+  setWidths(dialog);
   dialog.scrollTop = 0;
+}
+
+function goalForm(row) {
+  const sources = goalSources();
+  const current = S.accounts.find(a => a.id === row?.account_id);
+  if (current && !sources.includes(current)) sources.push(current);
+  // Een nieuw doel volgt het vorige; anders ligt het potje met vrij spaargeld voor de hand.
+  const chosen = current?.id ?? goalsOf().at(-1)?.account_id ?? sources.find(a => /^vrij/i.test(a.name))?.id;
+  editForm({
+    title: row ? 'Doel aanpassen' : 'Nieuw doel', table: 'goals', row,
+    fields: `<label>Waar spaar je voor? <input name="name" maxlength="60" autocomplete="off" value="${esc(row?.name)}" required></label>
+      <label>Hoeveel heb je nodig? <input name="target" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${amountInput(row?.target_cents)}" required></label>
+      <label>Geld uit <select name="account_id" required>${chosen ? '' : '<option value="">Kies…</option>'}${sources.map(a => `<option value="${a.id}"${a.id === chosen ? ' selected' : ''}>${esc(a.name)} (vrij: ${formatAmount(free(a))})</option>`).join('')}</select></label>
+      <label>Nu opzij gezet <input name="saved" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${amountInput(row?.saved_cents)}"></label>
+      <p class="muted">Het geld blijft in het potje staan, ook bij de bank.${row ? ' Verwijder je het doel, dan is het geld weer vrij.' : ''}</p>`,
+    values(v) {
+      const name = v.name.trim(), target_cents = parseAmount(v.target), saved_cents = v.saved.trim() ? parseBalance(v.saved) : 0;
+      if (!name) return 'Vul in waar je voor spaart.';
+      if (!target_cents || saved_cents === null || saved_cents < 0) return BAD_AMOUNT;
+      const same = row?.account_id === v.account_id;
+      const extra = saved_cents - (same ? row.saved_cents : 0);
+      const left = free(S.accounts.find(a => a.id === v.account_id));
+      if (extra > 0 && extra > left) return tooMuch(left + (same ? row.saved_cents : 0));
+      return { name, target_cents, account_id: v.account_id, saved_cents };
+    },
+  });
+}
+const tooMuch = max => (max > 0 ? `Zoveel is er niet vrij in dit potje. Je kunt hooguit ${formatAmount(max)} invullen.` : 'Er is in dit potje geen geld meer vrij.');
+
+function goalDialog(g) {
+  const source = S.accounts.find(a => a.id === g.account_id);
+  openDialog(esc(g.name), `<div class="stack"><div class="hero"><span class="muted">Opzij gezet van ${formatAmount(g.target_cents)}</span><b>${formatAmount(g.saved_cents)}</b></div>
+    ${goalTrack(g)}<p class="muted">${goalLeft(g)}</p>${freeText(source)}
+    <form>${amountField()}<div class="pair"><button class="btn" value="1">Erbij</button><button class="btn ghost" value="-1">Eraf</button></div></form>
+    <button class="btn ghost" data-act="edit-goal" data-id="${g.id}">Doel aanpassen</button></div>`);
+  setWidths(dialog);
+  const form = dialog.querySelector('form');
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    show('dialogMsg', '');
+    const now = S.goals.find(x => x.id === g.id); // kan intussen op de andere telefoon veranderd zijn
+    if (!now) return show('dialogMsg', 'Dit doel is intussen verwijderd.');
+    const amount = parseAmount(form.amount.value), add = e.submitter?.value !== '-1';
+    if (!amount) return show('dialogMsg', BAD_AMOUNT);
+    const left = free(S.accounts.find(a => a.id === now.account_id));
+    if (add && amount > left) return show('dialogMsg', tooMuch(left));
+    if (!add && amount > now.saved_cents) return show('dialogMsg', `Er staat maar ${formatAmount(now.saved_cents)} opzij.`);
+    const buttons = form.querySelectorAll('button');
+    buttons.forEach(b => { b.disabled = true; });
+    try {
+      const rows = await run(sb.from('goals').update({ saved_cents: now.saved_cents + (add ? amount : -amount) })
+        .eq('id', g.id).eq('saved_cents', now.saved_cents).select());
+      if (!rows.length) {
+        await refresh();
+        return show('dialogMsg', 'Dit doel is net op een andere telefoon aangepast. Probeer het nog eens.');
+      }
+      put('goals', rows[0]);
+      dialog.close();
+      render();
+      toast(add ? 'Opzij gezet' : 'Weer vrij in het potje');
+    } catch (err) { show('dialogMsg', errorText(err)); } finally { buttons.forEach(b => { b.disabled = false; }); }
+  });
 }
 const transfersDialog = () => openDialog('Alle overboekingen', `<div class="list">${historyOf(null, S.accounts, S.transfers).map(t => transferItem(t)).join('')}</div>`);
 
@@ -947,6 +1033,9 @@ const ACTIONS = {
   'show-account': el => accountDialog(find('accounts', el)),
   'new-transfer': el => transferForm(null, el.dataset.id),
   'edit-transfer': el => transferForm(find('transfers', el)),
+  'new-goal': () => goalForm(),
+  'edit-goal': el => goalForm(find('goals', el)),
+  'show-goal': el => goalDialog(find('goals', el)),
   transfers: transfersDialog,
   'new-pot': el => accountForm({ parent_id: el.dataset.id }),
   balances: balancesForm,
