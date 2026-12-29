@@ -39,6 +39,16 @@ export function shiftMonth(month, n) {
   return `${Math.floor(i / 12)}-${pad((i % 12) + 1)}`;
 }
 
+/** "Albert Heijn 1521" en "ALBERT HEIJN 8810" zijn dezelfde winkel. */
+export function payee(text) {
+  const s = String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return s.replace(/[^\p{L}\s]+/gu, ' ').replace(/\s+/g, ' ').trim() || s;
+}
+
+/** Zelfde naam en ongeveer hetzelfde bedrag (hooguit een kwart verschil), zoals een vaste post die duurder werd. */
+export const looksLike = (a, b) => a.kind === b.kind && !!payee(a.description) && payee(a.description) === payee(b.description)
+  && Math.abs(a.amount_cents - b.amount_cents) <= Math.max(a.amount_cents, b.amount_cents) / 4;
+
 /** De i-de keer van een vaste post; de 31e wordt in korte maanden de laatste dag (net als in de database). */
 export function occurrence(r, i) {
   if (r.unit === 'week') {
@@ -87,7 +97,7 @@ export function forecast(transactions, recurring, today, count = 6) {
   const key = x => `${x.kind}|${x.category_id}`;
   // Een geïmporteerde betaling die precies op een vaste post lijkt, telt anders dubbel mee.
   const fixedKeys = new Set(recurring.map(r => `${key(r)}|${r.amount_cents}`));
-  const isFixed = t => !!t.recurring_id || fixedKeys.has(`${key(t)}|${t.amount_cents}`);
+  const isFixed = t => !!t.recurring_id || fixedKeys.has(`${key(t)}|${t.amount_cents}`) || recurring.some(r => looksLike(r, t));
   const loose = transactions.filter(t => !isFixed(t));
 
   // Maanden zonder losse boekingen zijn waarschijnlijk niet bijgehouden en tellen niet mee.

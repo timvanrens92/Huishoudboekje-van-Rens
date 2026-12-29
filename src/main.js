@@ -8,6 +8,7 @@ import {
 } from './lib.js';
 import { prepareTransfers, historyOf, paidAfter } from './transfers.js';
 import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports, suggestedCategories } from './import.js';
+import { findRecurring, priceChanges, newAmounts } from './recurring.js';
 import { pdfPages, readRaboPdf } from './rabopdf.js';
 
 const URL_ = import.meta.env.VITE_SUPABASE_URL;
@@ -163,6 +164,12 @@ const PERIODS = [
   ['3-month', 'Elk kwartaal'], ['6-month', 'Elk half jaar'], ['12-month', 'Elk jaar'],
 ];
 const periodName = r => PERIODS.find(p => p[0] === `${r.every}-${r.unit}`)?.[1] ?? '';
+/** "Gestegen met € 2,00 (4%) op 3 dec 2026, was € 50,00"; duurder is rood, meer inkomen groen. */
+function changeText(kind, { date, amount_cents, before }) {
+  const up = amount_cents > before, diff = Math.abs(amount_cents - before);
+  const percent = (diff / before * 100).toLocaleString('nl-NL', { maximumFractionDigits: diff / before < 0.1 ? 1 : 0 });
+  return `<span class="change ${up === (kind === 'inkomst') ? 'plus' : 'over-text'}">${up ? 'Gestegen' : 'Gedaald'} met ${formatAmount(diff)} (${percent}%) op ${shortDate(date)}, was ${formatAmount(before)}</span>`;
+}
 const signed = t => (t.kind === 'inkomst' ? `<span class="num plus">+ ${formatAmount(t.amount_cents)}</span>` : `<span class="num">${formatAmount(t.amount_cents)}</span>`);
 
 const KINDS = [['betaal', 'Betaalrekening', 'Betalen'], ['spaar', 'Spaarrekening', 'Sparen'], ['schuld', 'Hypotheek of lening', 'Hypotheek en leningen']];
@@ -212,7 +219,7 @@ const setWidths = root => { for (const el of root.querySelectorAll('[data-width]
 /* ---------- schermen ---------- */
 function render() {
   if (!S.user) return;
-  const title = { rekeningen: 'Rekeningen en potjes', voorspelling: 'Voorspelling', vast: 'Vaste posten', budget: 'Budget per maand' }[S.tab];
+  const title = { rekeningen: 'Rekeningen en potjes', voorspelling: 'Voorspelling', vast: 'Vaste posten', categorieen: 'Categorieën' }[S.tab];
   $('monthTitle').textContent = title ?? monthLabel(S.month);
   document.querySelector('.month').classList.toggle('plain', !!title);
   document.querySelector('.fab').hidden = !!title;
@@ -231,21 +238,7 @@ function render() {
   }
 }
 
-function meter(c, spent) {
-  if (!c.budget_cents) {
-    return `<button class="meter" data-act="show-category" data-id="${c.id}"><span class="row"><span>${esc(c.name)}</span><span class="num">${formatAmount(spent)}</span></span></button>`;
-  }
-  const left = c.budget_cents - spent;
-  const pct = Math.min(100, (spent / c.budget_cents) * 100);
-  const state = left < 0 ? 'over' : pct >= 85 ? 'near' : '';
-  const text = left < 0
-    ? `<span class="over-text">${formatAmount(-left)} te veel</span>` : `nog ${formatAmount(left)}`;
-  return `<button class="meter" data-act="show-category" data-id="${c.id}">
-    <span class="row"><span>${esc(c.name)}</span><span class="num">${formatAmount(spent)}</span></span>
-    <span class="track ${state}"><i data-width="${pct.toFixed(1)}"></i></span>
-    <span class="row muted"><span class="muted">${text}</span><span class="num">budget ${formatRound(c.budget_cents)}</span></span>
-  </button>`;
-}
+const spentRow = (c, spent) => `<button class="meter" data-act="show-category" data-id="${c.id}"><span class="row"><span>${esc(c.name)}</span><span class="num">${formatAmount(spent)}</span></span></button>`;
 
 /** Staven voor inkomsten en uitgaven; `data` is een lijst van { m, inkomst, uitgave, over }. */
 function chart(title, data, selected, act) {
@@ -296,16 +289,16 @@ const VIEWS = {
     }
     const data = Array.from({ length: 6 }, (_, i) => shiftMonth(S.month, i - 5)).map(m => ({ m, ...totals(inMonth(m)) }));
     const rows = S.categories
-      .filter(c => c.kind === 'uitgave' && (spent.get(c.id) || (c.budget_cents && !c.archived)))
-      .sort((a, b) => (spent.get(b.id) || 0) - (spent.get(a.id) || 0) || byName(a, b));
+      .filter(c => c.kind === 'uitgave' && spent.get(c.id))
+      .sort((a, b) => spent.get(b.id) - spent.get(a.id) || byName(a, b));
     return `<section>
         <div class="hero"><span class="muted">${S.month < now ? 'Overgehouden' : 'Nu over'}</span><b>${formatAmount(t.over)}</b></div>
         <div class="flow"><span><span class="key k-in">Inkomsten</span><b class="num">${formatAmount(t.inkomst)}</b></span>
           <span><span class="key k-out">Uitgaven</span><b class="num">${formatAmount(t.uitgave)}</b></span></div>
         ${expect}
       </section>
-      <section><div class="head"><h2>Waar het heen ging</h2><button class="link" data-act="tab" data-tab="budget">Budget instellen</button></div>
-        ${rows.length ? `<div>${rows.map(c => meter(c, spent.get(c.id) || 0)).join('')}</div>`
+      <section><div class="head"><h2>Waar het heen ging</h2><button class="link" data-act="tab" data-tab="categorieen">Aanpassen</button></div>
+        ${rows.length ? `<div>${rows.map(c => spentRow(c, spent.get(c.id))).join('')}</div>`
           : '<p class="empty">Nog geen uitgaven deze maand. Voeg er een toe met de plusknop.</p>'}
       </section>${chart('Laatste zes maanden', data, S.month, 'go-month')}`;
   },
@@ -402,24 +395,29 @@ const VIEWS = {
       return list.length ? `<section><div class="head"><h2>${title}</h2><span class="muted num">${formatAmount(sum[kind])} per maand</span></div>
         <div class="list">${list.map(r => {
           const next = occurrencesBetween(r, today(), '9999')[0];
+          const change = priceChanges(r, S.transactions, S.recurring)[0];
+          const recent = change && change.date > `${shiftMonth(monthOf(today()), -12)}-01`;
           return `<button class="item" data-act="edit-rec" data-id="${r.id}"><span><strong>${esc(r.description || categoryName(r.category_id))}</strong>
-            <span class="muted">${periodName(r)}, ${next ? `volgende ${shortDate(next)}` : 'gestopt'}</span></span>${signed(r)}</button>`;
+            <span class="muted">${periodName(r)}, ${next ? `volgende ${shortDate(next)}` : 'gestopt'}</span>${recent ? changeText(kind, change) : ''}</span>${signed(r)}</button>`;
         }).join('')}</div></section>` : '';
     };
-    return `<section><p class="muted">Huur, abonnementen, salaris: ze worden op hun datum vanzelf geboekt.</p>
+    const found = foundRecurring();
+    const skipped = skippedIds().size;
+    return `${found.length ? `<section><div class="expect stack"><p><b>${found.length === 1 ? '1 vaste post' : `${found.length} vaste posten`} herkend</b> in je boekingen.</p>
+        <button class="btn" data-act="found-rec">Bekijken en toevoegen</button></div></section>` : ''}
+      <section><p class="muted">Huur, abonnementen, salaris: ze worden op hun datum vanzelf geboekt. De app herkent ze ook zelf in wat je importeert.</p>
+        ${skipped ? '<button class="link" data-act="unskip-rec">Overgeslagen vaste posten weer voorstellen</button>' : ''}
         <button class="btn" data-act="new-rec">Vaste post toevoegen</button></section>
       ${block('uitgave', 'Vaste lasten')}${block('inkomst', 'Vaste inkomsten')}`;
   },
 
-  budget() {
+  categorieen() {
     const active = S.categories.filter(c => !c.archived).sort(byName);
-    const total = active.reduce((n, c) => n + (c.kind === 'uitgave' ? c.budget_cents || 0 : 0), 0);
-    const block = (kind, title, extra) => `<section><div class="head"><h2>${title}</h2><span class="muted num">${extra}</span></div>
-      <div class="list">${active.filter(c => c.kind === kind).map(c => `<button class="item" data-act="edit-cat" data-id="${c.id}">
-        <strong>${esc(c.name)}</strong>${kind === 'uitgave' ? (c.budget_cents ? `<span class="num">${formatAmount(c.budget_cents)}</span>` : '<span class="muted">geen budget</span>') : ''}</button>`).join('')}</div></section>`;
-    return `<section><p class="muted">Tik op een categorie om het budget of de naam aan te passen.</p>
+    const block = (kind, title) => `<section><h2>${title}</h2>
+      <div class="list">${active.filter(c => c.kind === kind).map(c => `<button class="item" data-act="edit-cat" data-id="${c.id}"><strong>${esc(c.name)}</strong></button>`).join('')}</div></section>`;
+    return `<section><p class="muted">Tik op een categorie om de naam aan te passen of hem te verwijderen.</p>
         <button class="btn" data-act="new-cat">Categorie toevoegen</button></section>
-      ${block('uitgave', 'Uitgaven', total ? `${formatAmount(total)} per maand` : '')}${block('inkomst', 'Inkomsten', '')}`;
+      ${block('uitgave', 'Uitgaven')}${block('inkomst', 'Inkomsten')}`;
   },
 };
 
@@ -509,6 +507,7 @@ function transactionForm(row) {
 function recurringForm(row) {
   const kind = row?.kind ?? 'uitgave';
   const period = row ? `${row.every}-${row.unit}` : '1-month';
+  const changes = row ? priceChanges(row, S.transactions, S.recurring).slice(0, 12) : [];
   editForm({
     title: row ? 'Vaste post aanpassen' : 'Nieuwe vaste post', table: 'recurring', row,
     fields: `${kindField(kind)}${amountField(row?.amount_cents)}
@@ -518,7 +517,8 @@ function recurringForm(row) {
       <label>Eerste keer <input name="start_date" type="date" value="${row?.start_date ?? today()}" required></label>
       <label>Stopt op (mag leeg) <input name="end_date" type="date" value="${row?.end_date ?? ''}"></label></div>
       ${personField(row?.paid_by)}
-      <p class="muted">${row ? 'Een nieuw bedrag geldt voor volgende boekingen. Wat al geboekt is, blijft staan.' : 'Ligt de eerste keer in het verleden, dan worden de boekingen vanaf die datum aangevuld.'}</p>`,
+      <p class="muted">${row ? 'Een nieuw bedrag geldt voor volgende boekingen. Wat al geboekt is, blijft staan.' : 'Ligt de eerste keer in het verleden, dan worden de boekingen vanaf die datum aangevuld.'}</p>
+      ${changes.length ? `<div><h3>Veranderingen in het bedrag</h3>${changes.map(c => changeText(row.kind, c)).join('')}</div>` : ''}`,
     values(v) {
       const amount_cents = parseAmount(v.amount);
       if (!amount_cents) return BAD_AMOUNT;
@@ -531,9 +531,54 @@ function recurringForm(row) {
     },
     saved: refresh,
     async onDelete() {
+      skipRecurring(S.transactions.filter(t => t.recurring_id === row.id)); // anders stelt de app hem meteen weer voor
       await remove('recurring', row.id);
       for (const t of S.transactions) if (t.recurring_id === row.id) t.recurring_id = null;
     },
+  });
+}
+
+// Wat je niet als vaste post wilt, onthoudt dit apparaat; alleen id's van boekingen, geen namen of bedragen.
+const SKIPPED = 'vast-overgeslagen';
+function skippedIds() {
+  try { return new Set(JSON.parse(localStorage.getItem(SKIPPED))); } catch { return new Set(); }
+}
+function skipRecurring(list) {
+  try { localStorage.setItem(SKIPPED, JSON.stringify([...new Set([...skippedIds(), ...list.map(t => t.id)])])); } catch { /* opslag uit of vol: dan niet onthouden */ }
+}
+function unskipRecurring() {
+  try { localStorage.removeItem(SKIPPED); } catch { /* opslag uit: er is niets onthouden */ }
+  render();
+}
+const foundRecurring = () => findRecurring(S.transactions, S.recurring, S.categories, skippedIds());
+
+/** Herkende vaste posten; wat aangevinkt blijft, wordt toegevoegd. */
+function foundDialog() {
+  const found = foundRecurring().map(f => ({ ...f, id: crypto.randomUUID() })); // vast id, dus opnieuw proberen geeft geen dubbele
+  if (!found.length) return;
+  const row = ({ values: v, transactions: list, varies }, i) => `<label class="pick check"><input type="checkbox" name="rec-${i}" checked>
+    <span><span class="row"><strong>${esc(v.description)}</strong>${signed(v)}</span>
+    <span class="muted">${periodName(v)}, ${esc(categoryName(v.category_id))}. ${list.length === 1 ? 'Gezien op' : `${list.length} keer gezien, laatst op`} ${shortDate(list.at(-1).date)}${varies ? '. Het bedrag wisselt' : ''}</span></span></label>`;
+  const block = (title, text, sure) => (found.some(f => f.sure === sure)
+    ? `<div><h3>${title}</h3><p class="muted">${text}</p><div class="list">${found.map((f, i) => (f.sure === sure ? row(f, i) : '')).join('')}</div></div>` : '');
+  openDialog('Vaste posten herkend', `<form>
+    <p>Haal het vinkje weg bij wat geen vaste post is. De app stelt het dan niet meer voor.</p>
+    ${block('Komt steeds terug', 'Deze betalingen zag de app met een vast ritme.', true)}
+    ${block('Waarschijnlijk elke maand', 'Hiervan is nog maar één betaling gezien. De app gaat af op de naam en de categorie.', false)}
+    <p class="muted">Is er sinds de laatste keer alweer een betaling geweest, dan vult de app die aan. Bij je volgende import wordt die gekoppeld en niet dubbel geboekt.</p>
+    <button class="btn">Toevoegen</button></form>`);
+  dialog.scrollTop = 0;
+  onSubmit(dialog.querySelector('form'), async v => {
+    show('dialogMsg', '');
+    const add = found.filter((f, i) => v[`rec-${i}`]);
+    try {
+      if (add.length) await run(sb.from('recurring').upsert(add.map(f => ({ id: f.id, ...f.values })), { onConflict: 'id', ignoreDuplicates: true }));
+      for (const f of add) await run(sb.from('transactions').update({ recurring_id: f.id }).in('id', f.transactions.map(t => t.id)));
+    } catch (e) { show('dialogMsg', errorText(e)); return $('dialogMsg').scrollIntoView(); }
+    skipRecurring(found.filter(f => !add.includes(f)).flatMap(f => f.transactions));
+    dialog.close();
+    if (add.length) await refresh(); else render();
+    toast(add.length ? `${add.length === 1 ? '1 vaste post' : `${add.length} vaste posten`} toegevoegd` : 'Overgeslagen');
   });
 }
 
@@ -542,14 +587,10 @@ function categoryForm(row) {
   editForm({
     title: row ? 'Categorie aanpassen' : 'Nieuwe categorie', table: 'categories', row,
     fields: `${row ? '' : kindField('uitgave')}
-      <label>Naam <input name="name" maxlength="40" autocomplete="off" value="${esc(row?.name)}" required></label>
-      ${row?.kind === 'inkomst' ? '' : `<label>Budget per maand (mag leeg, alleen voor uitgaven) <input name="budget" inputmode="decimal" autocomplete="off" value="${amountInput(row?.budget_cents)}"></label>`}`,
+      <label>Naam <input name="name" maxlength="40" autocomplete="off" value="${esc(row?.name)}" required></label>`,
     values(v) {
-      const kind = row?.kind ?? v.kind;
-      const budget_cents = kind === 'uitgave' && v.budget?.trim() ? parseAmount(v.budget) : null;
-      if (kind === 'uitgave' && v.budget?.trim() && !budget_cents) return BAD_AMOUNT;
       if (!v.name.trim()) return 'Vul een naam in.';
-      return { kind, name: v.name.trim(), budget_cents };
+      return { kind: row?.kind ?? v.kind, name: v.name.trim() };
     },
     // Een gebruikte categorie verdwijnt uit de lijsten, maar oude boekingen houden hun naam.
     onDelete: () => (used ? save('categories', row.id, { archived: true }) : remove('categories', row.id)),
@@ -770,6 +811,14 @@ function importDialog() {
   });
 }
 
+const PAYERS = 'import-betalers';
+function savedPayers() {
+  try { return JSON.parse(localStorage.getItem(PAYERS)) ?? {}; } catch { return {}; }
+}
+function savePayers(payers) {
+  try { localStorage.setItem(PAYERS, JSON.stringify(payers)); } catch { /* opslag uit of vol: dan niet onthouden */ }
+}
+
 function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
   const accounts = [...new Set(rows.map(r => r.account))];
   known += moved.known;
@@ -781,8 +830,16 @@ function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
   if (!matches.length && !groups.length && !moved.groups.length && !moved.links.length) {
     return openDialog('Niets nieuws', `<div class="stack">${notes || '<p>Er staan geen transacties in dit bestand.</p>'}<button class="btn" data-act="close">Sluiten</button></div>`);
   }
-  const people = accounts.map((a, i) => `<label>Rekening op ${esc(a.slice(-4))} is van <select name="account-${i}"><option value="">Samen</option>${
-    S.members.map(m => `<option value="${esc(m.email)}">${esc(m.name)}</option>`).join('')}</select></label>`).join('');
+  const ownAccount = a => S.accounts.find(x => x.iban === a);
+  const label = a => (ownAccount(a) ? esc(ownAccount(a).name) : `Rekening op ${esc(a.slice(-4))}`);
+  // Alleen rekeningen met boekingen; overboekingen naar een spaarrekening hebben geen betaler.
+  const paying = accounts.filter(a => groups.some(g => g.rows.some(r => r.account === a)) || matches.some(m => m.row.account === a));
+  const payerId = a => ownAccount(a)?.id ?? a.slice(-4); // geen volledig rekeningnummer op het toestel bewaren
+  const payers = savedPayers();
+  const people = paying.length ? `<details><summary>Wie betaalt van welke rekening? (mag je overslaan)</summary><div class="stack">
+    <p class="muted">Dit zet de naam bij de boekingen, zodat je per persoon kunt filteren. De app onthoudt het op dit apparaat.</p>${
+    paying.map((a, i) => `<label>${label(a)} <select name="account-${i}"><option value="">Samen</option>${
+      S.members.map(m => `<option value="${esc(m.email)}"${payers[payerId(a)] === m.email ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>`).join('')}</div></details>` : '';
   const sum = rows => ({ kind: rows[0].kind, amount_cents: rows.reduce((n, r) => n + r.amount_cents, 0) });
   const NEW = 'new:'; // categorie die pas bij het importeren wordt aangemaakt
   const fresh = kind => [...new Set([...groups.filter(g => g.kind === kind && !g.skip && g.new_category).map(g => g.new_category), ...suggestedCategories(kind)])]
@@ -801,13 +858,13 @@ function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
     return `${shortDate(dates[0])} t/m ${shortDate(dates.at(-1))}`;
   };
   const total = totals(rows);
-  const summary = `<div class="expect">${accounts.map(a => `<p><b>Rekening op ${esc(a.slice(-4))}</b>, ${period(a)}</p>`).join('')}
+  const summary = `<div class="expect">${accounts.map(a => `<p><b>${label(a)}</b>, ${period(a)}</p>`).join('')}
     <p class="num">${count(rows.length, 'regel', 'regels')}, ${formatAmount(total.inkomst)} in, ${formatAmount(total.uitgave)} uit</p></div>`;
   const doubt = doubts.length ? `<div class="notice" role="alert"><b>Klopt dit bestand wel?</b><ul>${doubts.map(d => `<li>${esc(d)}</li>`).join('')}</ul></div>
     <label class="sure"><input type="checkbox" name="sure" required> Ik heb het gecontroleerd en wil toch importeren</label>` : '';
   const matchRow = ({ row, transaction: t }, i) => `<label class="pick check"><input type="checkbox" name="match-${i}" checked>
     <span><span class="row"><strong>${esc(row.description)}</strong>${signed(row)}</span>
-    <span class="muted">${shortDate(row.date)}. Staat er al als ${esc(t.description || categoryName(t.category_id))}, ${shortDate(t.date)}</span></span></label>`;
+    <span class="muted">${shortDate(row.date)}. Staat er al als ${esc(t.description || categoryName(t.category_id))}, ${shortDate(t.date)}${row.amount_cents === t.amount_cents ? '' : `. Het bedrag wordt aangepast, was ${formatAmount(t.amount_cents)}`}</span></span></label>`;
   const transferRow = (g, i) => `<label class="pick"><span class="row"><strong>${esc(accountName(g.from_id))} naar ${esc(accountName(g.to_id))}</strong><span class="num">${formatAmount(g.items.reduce((n, t) => n + t.amount_cents, 0))}</span></span>
     <span class="muted">${g.items.length === 1 ? shortDate(g.items[0].date) : `${g.items.length} keer`}${g.items[0].description ? `, ${esc(g.items[0].description)}` : ''}</span>
     <select name="transfer-${i}" aria-label="${g.side ? 'Potje' : 'Vastleggen'}">${g.side
@@ -825,7 +882,7 @@ function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
     const import_id = crypto.randomUUID(); // hiermee is deze import later in zijn geheel terug te draaien
     const toTransaction = (r, category_id) => ({
       kind: r.kind, amount_cents: r.amount_cents, category_id, date: r.date, description: r.description,
-      paid_by: v[`account-${accounts.indexOf(r.account)}`] || null, import_key: r.import_key, import_id,
+      paid_by: v[`account-${paying.indexOf(r.account)}`] || null, import_key: r.import_key, import_id,
     });
     try {
       for (const [i, g] of groups.entries()) {
@@ -845,9 +902,10 @@ function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
     try {
       for (const { row, transaction } of link) {
         if (transaction.import_key) continue; // al geboekt uit een PDF of CSV
-        const rows = await run(sb.from('transactions').update({ import_key: row.import_key, import_id, import_linked: true }).eq('id', transaction.id).is('import_key', null).select());
+        const rows = await run(sb.from('transactions').update({ amount_cents: row.amount_cents, import_key: row.import_key, import_id, import_linked: true }).eq('id', transaction.id).is('import_key', null).select());
         rows.forEach(r => put('transactions', r));
       }
+      for (const [id, amount_cents] of newAmounts(link, S.recurring)) await save('recurring', id, { amount_cents });
       for (const { id, key, value } of moved.links) await save('transfers', id, { [key]: value });
       const transfers = moved.groups.flatMap((g, i) => {
         const pot = v[`transfer-${i}`];
@@ -865,6 +923,7 @@ function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
         rows.forEach(r => put('transactions', r));
         added += rows.length;
       }
+      savePayers({ ...payers, ...Object.fromEntries(paying.map((a, i) => [payerId(a), v[`account-${i}`]])) });
       dialog.close();
       if (added) {
         S.month = monthOf(add.reduce((d, t) => (t.date > d ? t.date : d), ''));
@@ -873,6 +932,7 @@ function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
       } else if (transfers.length) goTab('rekeningen');
       else render();
       toast([(added || !transfers.length) && count(added, 'boeking', 'boekingen'), transfers.length && count(transfers.length, 'overboeking', 'overboekingen')].filter(Boolean).join(' en ') + ' toegevoegd');
+      if (added) foundDialog();
     } catch (e) {
       show('dialogMsg', /import_/.test(e?.message) && e.code !== '23505'
         ? 'De database is nog niet bijgewerkt voor importeren. Voer supabase/schema.sql opnieuw uit in Supabase.' : errorText(e));
@@ -964,6 +1024,8 @@ const ACTIONS = {
   'edit-tx': el => transactionForm(find('transactions', el)),
   'new-rec': () => recurringForm(),
   'edit-rec': el => recurringForm(find('recurring', el)),
+  'found-rec': foundDialog,
+  'unskip-rec': unskipRecurring,
   'new-cat': () => categoryForm(),
   'edit-cat': el => categoryForm(find('categories', el)),
   'new-account': () => accountForm(),
