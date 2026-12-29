@@ -40,7 +40,7 @@ export function prepareTransfers(rows, accounts, transfers, transactions) {
     if (old) { open.delete(old); links.push({ id: old.id, key, value: r.import_key }); continue; }
     const text = r.text || r.description;
     const pair = items.find(t => same(t) && !t[key]);
-    if (pair) { pair[key] = r.import_key; pair.search += ` ${text}`; continue; }
+    if (pair) { pair[key] = r.import_key; pair.search += ` ${r.description} ${text}`; continue; }
     items.push({ from_id: from.id, to_id: to.id, date: r.date, amount_cents: r.amount_cents, description: text.slice(0, 200), key_out: null, key_in: null, [key]: r.import_key, search: `${r.description} ${text}` });
   }
 

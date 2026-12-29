@@ -27,6 +27,13 @@ test('herkent overboekingen en potjes', () => {
   assert.equal(got.groups[4].items[0].key_in, '6');
 });
 
+test('potnaam als naam van de tegenpartij', () => {
+  const named = (r, description) => ({ ...r, description });
+  const pot = rows => prepareTransfers(rows, accounts, [], []).groups.map(g => g.pot_id);
+  assert.deepEqual(pot([named(row('1', 'uitgave', 'BETAAL', 'SPAAR', '2026-12-01', 5000, 'kenmerk 12'), 'Reis')]), ['p3']);
+  assert.deepEqual(pot([row('1', 'uitgave', 'BETAAL', 'SPAAR', '2026-12-01', 5000), named(row('2', 'inkomst', 'SPAAR', 'BETAAL', '2026-12-01', 5000), 'Reis')]), ['p3']);
+});
+
 test('legt niets dubbel vast en onthoudt het potje', () => {
   const old = { id: 't', from_id: 'b', to_id: 'p3', date: '2026-12-01', amount_cents: 5000, description: 'maandbedrag', key_out: '1', key_in: null };
   const got = prepareTransfers([
