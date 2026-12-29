@@ -1,11 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseAmount, shiftMonth, occurrencesBetween, perMonth, totals, forecast, toCsv } from '../src/lib.js';
+import { parseAmount, parseBalance, parseIban, accountBalance, balancesAhead, shiftMonth, occurrencesBetween, perMonth, totals, forecast, toCsv } from '../src/lib.js';
 
 test('bedragen lezen', () => {
   for (const [s, c] of [['12,50', 1250], ['12,5', 1250], ['12.50', 1250], ['1.234,56', 123456], ['1.234', 123400],
     ['€ 8', 800], ['0,01', 1], ['1234567,89', 123456789], ['19,99', 1999]]) assert.equal(parseAmount(s), c, s);
   for (const s of ['', '0', '-5', 'abc', '1,234', '1,2,3', '12,345', '99999999999']) assert.equal(parseAmount(s), null, s);
+});
+
+test('saldo lezen', () => {
+  for (const [s, c] of [['0', 0], ['0,00', 0], ['-0', 0], ['-12,50', -1250], ['€ -1.234,56', -123456], ['− 8', -800], ['1.051,05', 105105]]) assert.equal(parseBalance(s), c, s);
+  for (const s of ['', '-', '--5', 'abc', '5-']) assert.equal(parseBalance(s), null, s);
+});
+
+test('rekeningnummer lezen', () => {
+  assert.equal(parseIban('nl91 abna 0417 1643 00'), 'NL91ABNA0417164300'); // bekend voorbeeldnummer
+  for (const s of ['', 'NL91ABNA0417164301', '0417164300']) assert.equal(parseIban(s), null, s);
+});
+
+test('saldo met potjes', () => {
+  const spaar = { id: 1, parent_id: null, balance_cents: 999 };
+  assert.equal(accountBalance(spaar, [spaar]), 999);
+  assert.equal(accountBalance(spaar, [spaar, { id: 2, parent_id: 1, balance_cents: 100 }, { id: 3, parent_id: 1, balance_cents: 50 }]), 150);
+});
+
+test('verwacht saldo', () => {
+  const tx = (date, amount_cents, kind = 'uitgave') => ({ kind, date, amount_cents });
+  const months = [{ month: '2026-12', over: -300 }, { month: '2027-01', over: 200 }];
+  // Van de 300 in december was 100 al af op de dag van het saldo.
+  assert.deepEqual(balancesAhead(months, [tx('2026-12-05', 100), tx('2026-12-12', 50)], 1000, '2026-12-10').map(m => m.balance), [800, 1000]);
+  // Saldo van vorige maand: boekingen van daarna tellen eerst mee.
+  assert.deepEqual(balancesAhead(months, [tx('2026-11-10', 70), tx('2026-11-25', 500, 'inkomst'), tx('2026-12-05', 100)], 1000, '2026-11-20').map(m => m.balance), [1200, 1400]);
 });
 
 test('maanden verschuiven', () => {

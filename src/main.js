@@ -3,8 +3,8 @@ import '@fontsource-variable/figtree';
 import './style.css';
 import { createClient } from '@supabase/supabase-js';
 import {
-  parseAmount, formatAmount, formatRound, amountInput, isoDate, monthOf, shiftMonth,
-  occurrencesBetween, perMonth, totals, byCategory, forecast, toCsv,
+  parseAmount, parseBalance, parseIban, formatAmount, formatRound, amountInput, isoDate, monthOf, shiftMonth,
+  occurrencesBetween, perMonth, totals, byCategory, forecast, accountBalance, balancesAhead, toCsv,
 } from './lib.js';
 import { decode, readBankFile, addKeys, uniqueRows, prepare } from './import.js';
 import { pdfPages, readRaboPdf } from './rabopdf.js';
@@ -13,10 +13,10 @@ const URL_ = import.meta.env.VITE_SUPABASE_URL;
 const KEY = import.meta.env.VITE_SUPABASE_KEY;
 const sb = URL_ && KEY ? createClient(URL_, KEY) : null;
 
-const TABLES = ['categories', 'recurring', 'transactions'];
+const TABLES = ['categories', 'recurring', 'transactions', 'accounts'];
 const today = () => isoDate(new Date());
 const emptyState = () => ({
-  user: null, members: [], categories: [], recurring: [], transactions: [],
+  user: null, members: [], categories: [], recurring: [], transactions: [], accounts: [],
   tab: 'overzicht', month: monthOf(today()), ahead: shiftMonth(monthOf(today()), 1), search: '', category: '', person: '',
 });
 let S = emptyState();
@@ -164,10 +164,20 @@ const PERIODS = [
 const periodName = r => PERIODS.find(p => p[0] === `${r.every}-${r.unit}`)?.[1] ?? '';
 const signed = t => (t.kind === 'inkomst' ? `<span class="num plus">+ ${formatAmount(t.amount_cents)}</span>` : `<span class="num">${formatAmount(t.amount_cents)}</span>`);
 
+const KINDS = [['betaal', 'Betaalrekening', 'Betalen'], ['spaar', 'Spaarrekening', 'Sparen'], ['schuld', 'Hypotheek of lening', 'Hypotheek en leningen']];
+// In de volgorde waarin ze zijn toegevoegd, net als bij de bank.
+const byAdded = (a, b) => a.created_at.localeCompare(b.created_at) || byName(a, b);
+const accountsOf = kind => S.accounts.filter(a => a.kind === kind).sort(byAdded);
+const potsOf = id => S.accounts.filter(a => a.parent_id === id).sort(byAdded);
+const balance = a => accountBalance(a, S.accounts);
+const sumBalance = list => list.reduce((n, a) => n + balance(a), 0);
+const lastDate = list => list.reduce((d, a) => (a.balance_date > d ? a.balance_date : d), '');
+const money = cents => `<span class="num${cents < 0 ? ' over-text' : ''}">${formatAmount(cents)}</span>`;
+
 /* ---------- schermen ---------- */
 function render() {
   if (!S.user) return;
-  const title = { voorspelling: 'Voorspelling', vast: 'Vaste posten', budget: 'Budget per maand' }[S.tab];
+  const title = { rekeningen: 'Rekeningen en potjes', voorspelling: 'Voorspelling', vast: 'Vaste posten', budget: 'Budget per maand' }[S.tab];
   $('monthTitle').textContent = title ?? monthLabel(S.month);
   document.querySelector('.month').classList.toggle('plain', !!title);
   document.querySelector('.fab').hidden = !!title;
@@ -275,6 +285,32 @@ const VIEWS = {
       </div></section><section id="results">${results()}</section>`;
   },
 
+  rekeningen() {
+    if (!S.accounts.length) {
+      return `<section><p class="empty">Voeg je rekeningen en potjes toe, dan zie je hier wat er op staat en rekent de voorspelling met je saldo.</p>
+        <button class="btn" data-act="new-account">Rekening toevoegen</button></section>`;
+    }
+    const own = [...accountsOf('betaal'), ...accountsOf('spaar')];
+    const row = a => {
+      const pots = potsOf(a.id);
+      const day = pots.length ? pots.reduce((d, p) => (p.balance_date < d ? p.balance_date : d), '9999') : a.balance_date;
+      return `<button class="item" data-act="edit-account" data-id="${a.id}"><span><strong>${esc(a.name)}</strong>
+          <span class="muted">${a.bank ? `${esc(a.bank)}, ` : ''}saldo van ${shortDate(day)}</span></span>${money(balance(a))}</button>
+        ${pots.map(p => `<button class="item pot" data-act="edit-account" data-id="${p.id}"><span>${esc(p.name)}</span>${money(p.balance_cents)}</button>`).join('')}`;
+    };
+    return `<section>
+        <div class="hero"><span class="muted">Samen op betaal- en spaarrekeningen</span><b>${formatAmount(sumBalance(own))}</b></div>
+        <button class="btn" data-act="balances">Saldo's bijwerken</button>
+        <button class="btn ghost" data-act="new-account">Rekening toevoegen</button>
+      </section>
+      ${KINDS.map(([kind, , title]) => {
+        const list = accountsOf(kind);
+        return list.length ? `<section><div class="head"><h2>${title}</h2><span class="muted num">${formatAmount(sumBalance(list))}</span></div>
+          <div class="list">${list.map(row).join('')}</div></section>` : '';
+      }).join('')}
+      <p class="muted">De app is niet met je bank verbonden. Werk de saldo's af en toe zelf bij. Tik op een rekening of potje om iets aan te passen.</p>`;
+  },
+
   voorspelling() {
     const { basis, months } = forecast(S.transactions, S.recurring, today());
     if (!months.some(m => m.rows.length)) {
@@ -293,6 +329,16 @@ const VIEWS = {
         <div class="list">${list.map(r => `<div class="item"><span><strong>${esc(categoryName(r.category_id))}</strong>
           <span class="muted">${[r.fixed && `${formatAmount(r.fixed)} vast`, r.loose && `${formatAmount(r.loose)} geschat`].filter(Boolean).join(', ')}</span></span>${signed(r)}</div>`).join('')}</div></section>` : '';
     };
+    const paying = accountsOf('betaal');
+    let saldo = `<section><div class="head"><h2>Verwacht saldo</h2><button class="link" data-act="tab" data-tab="rekeningen">Saldo invullen</button></div>
+      <p class="muted">Vul het saldo van je betaalrekeningen in, dan zie je hier wat er aan het eind van elke maand op staat.</p></section>`;
+    if (paying.length) {
+      const since = lastDate(paying);
+      saldo = `<section><h2>Verwacht saldo op je betaalrekeningen</h2>
+        <table><tr><th>Eind van</th><th>Saldo</th></tr>${balancesAhead(months, S.transactions, sumBalance(paying), since)
+          .map(m => `<tr><td>${monthLabel(m.month)}</td><td>${money(m.balance)}</td></tr>`).join('')}</table>
+        <p class="muted">Gerekend vanaf ${formatAmount(sumBalance(paying))} op ${shortDate(since)}. Geld dat je naar je spaarrekening of potjes overzet, gaat hier niet van af, tenzij je het als uitgave boekt.</p></section>`;
+    }
     return `<section>
         <div class="hero"><span class="muted">Verwacht ${x.over < 0 ? 'tekort' : 'over'} in ${monthLabel(x.month)}</span><b>${formatAmount(Math.abs(x.over))}</b></div>
         <div class="flow"><span><span class="key k-in">Inkomsten</span><b class="num">${formatAmount(x.inkomst)}</b></span>
@@ -301,6 +347,7 @@ const VIEWS = {
       </section>
       ${chart('Komende maanden', months.map(m => ({ m: m.month, ...m })), x.month, 'go-ahead')}
       <p class="muted">Tik op een maand om te zien waar het bedrag uit bestaat.</p>
+      ${saldo}
       ${block('uitgave', 'Verwachte uitgaven')}${block('inkomst', 'Verwachte inkomsten')}`;
   },
 
@@ -463,6 +510,72 @@ function categoryForm(row) {
     },
     // Een gebruikte categorie verdwijnt uit de lijsten, maar oude boekingen houden hun naam.
     onDelete: () => (used ? save('categories', row.id, { archived: true }) : remove('categories', row.id)),
+  });
+}
+
+const balanceField = (name, label, cents) => `<label>${label} <input name="${name}" inputmode="text" autocomplete="off" placeholder="0,00" value="${amountInput(cents)}" required></label>`;
+const BAD_BALANCE = 'Vul een saldo in, bijvoorbeeld 1.250,00. Sta je rood, zet er dan een min voor.';
+
+/** Rekening of potje; een nieuw potje komt binnen als { parent_id }. */
+function accountForm(row) {
+  const isPot = !!row?.parent_id;
+  const pots = row?.id && !isPot ? potsOf(row.id) : [];
+  const what = isPot ? 'Potje' : 'Rekening';
+  const first = isPot && !row.id && !potsOf(row.parent_id).length;
+  editForm({
+    title: row?.id ? `${what} aanpassen` : isPot ? 'Nieuw potje' : 'Nieuwe rekening', table: 'accounts', row,
+    fields: `<label>Naam <input name="name" maxlength="60" autocomplete="off" value="${esc(row?.name)}" required></label>
+      ${isPot ? '' : `<div class="pair"><label>Soort <select name="kind">${KINDS.map(([v, n]) => `<option value="${v}"${v === row?.kind ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label>Bank (mag leeg) <input name="bank" maxlength="40" autocomplete="off" value="${esc(row?.bank)}"></label></div>
+        <label>Rekeningnummer (mag leeg, om eigen overboekingen te herkennen) <input name="iban" maxlength="42" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${esc(row?.iban?.replace(/(.{4})(?=.)/g, '$1 '))}"></label>`}
+      ${pots.length ? '<p class="muted">Het saldo van deze rekening is de som van de potjes.</p>' : balanceField('balance', 'Saldo', row?.balance_cents)}
+      ${first ? '<p class="muted">Vanaf het eerste potje is het saldo van de rekening de som van de potjes. Maak dus ook een potje voor wat je vrij te besteden hebt.</p>' : ''}
+      ${row?.id && row.kind === 'spaar' ? `<button class="btn ghost" type="button" data-act="new-pot" data-id="${row.id}">Potje toevoegen</button>` : ''}
+      ${pots.length ? '<p class="muted">Verwijder je deze rekening, dan verdwijnen de potjes ook.</p>' : ''}`,
+    values(v) {
+      const out = { name: v.name.trim() };
+      if (!out.name) return 'Vul een naam in.';
+      if (isPot) Object.assign(out, { kind: 'potje', parent_id: row.parent_id });
+      else {
+        const iban = v.iban.trim() ? parseIban(v.iban) : null;
+        if (v.iban.trim() && !iban) return 'Dit rekeningnummer klopt niet. Controleer het of laat het leeg.';
+        Object.assign(out, { kind: v.kind, bank: v.bank.trim(), iban });
+      }
+      if (pots.length) return out;
+      const cents = parseBalance(v.balance);
+      if (cents === null) return BAD_BALANCE;
+      return !row?.id || cents !== row.balance_cents ? { ...out, balance_cents: cents, balance_date: today() } : out;
+    },
+    async onDelete() {
+      await remove('accounts', row.id);
+      S.accounts = S.accounts.filter(a => a.parent_id !== row.id);
+    },
+  });
+}
+
+/** Alle saldo's in één keer; opslaan betekent dat ze vandaag allemaal kloppen. */
+function balancesForm() {
+  const rows = [];
+  const field = (a, label) => { rows.push(a); return balanceField(`b-${a.id}`, esc(label), a.balance_cents); };
+  const blocks = KINDS.flatMap(([kind]) => accountsOf(kind)).map(a => {
+    const pots = potsOf(a.id);
+    const name = a.bank ? `${a.name} (${a.bank})` : a.name;
+    return pots.length ? `<h3>${esc(name)}</h3>${pots.map(p => field(p, p.name)).join('')}` : field(a, name);
+  }).join('');
+  openDialog("Saldo's bijwerken", `<form class="balances"><p class="muted">Neem de bedragen over uit de app van je bank. Wat niet veranderd is, laat je staan.</p>${blocks}<button class="btn">Opslaan</button></form>`);
+  onSubmit(dialog.querySelector('form'), async v => {
+    show('dialogMsg', '');
+    const bad = rows.find(a => parseBalance(v[`b-${a.id}`]) === null);
+    if (bad) {
+      show('dialogMsg', `${bad.name}: ${BAD_BALANCE}`);
+      return dialog.querySelector(`[name="b-${bad.id}"]`).focus();
+    }
+    try {
+      await Promise.all(rows.map(a => save('accounts', a.id, { balance_cents: parseBalance(v[`b-${a.id}`]), balance_date: today() })));
+      dialog.close();
+      toast("Saldo's bijgewerkt");
+    } catch (e) { show('dialogMsg', errorText(e)); $('dialogMsg').scrollIntoView(); }
+    render();
   });
 }
 
@@ -635,6 +748,10 @@ const ACTIONS = {
   'edit-rec': el => recurringForm(find('recurring', el)),
   'new-cat': () => categoryForm(),
   'edit-cat': el => categoryForm(find('categories', el)),
+  'new-account': () => accountForm(),
+  'edit-account': el => accountForm(find('accounts', el)),
+  'new-pot': el => accountForm({ parent_id: el.dataset.id }),
+  balances: balancesForm,
   menu, import: importDialog, export: exportCsv, password: passwordForm, mfa: mfaDialog, logout,
   close: () => dialog.close(),
 };

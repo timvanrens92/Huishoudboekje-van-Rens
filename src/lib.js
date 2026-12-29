@@ -2,12 +2,24 @@
 
 /** "1.234,56", "12,5", "12.50" of "€ 8" → centen; null als het geen geldig bedrag is. */
 export function parseAmount(text) {
+  const cents = readCents(text);
+  return cents > 0 ? cents : null;
+}
+
+/** Als parseAmount, maar een saldo mag ook nul zijn of in de min staan. */
+export function parseBalance(text) {
+  const s = String(text ?? '').replace(/[€\s]/g, '').replace(/^[−–]/, '-');
+  const cents = readCents(s.replace(/^-/, ''));
+  return cents && s.startsWith('-') ? -cents : cents;
+}
+
+function readCents(text) {
   let s = String(text ?? '').replace(/[€\s]/g, '');
   if (s.includes(',')) s = s.replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
   else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replaceAll('.', '');
   if (!/^\d+(\.\d{0,2})?$/.test(s)) return null;
   const cents = Math.round(Number(s) * 100);
-  return cents > 0 && cents < 1e9 ? cents : null;
+  return cents < 1e9 ? cents : null;
 }
 
 const euro = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' });
@@ -108,6 +120,32 @@ export function forecast(transactions, recurring, today, count = 6) {
     return { month, rows: list, ...totals(list) };
   });
   return { basis, months };
+}
+
+/** "nl00 bank 0123…" → hoofdletters zonder spaties; null als het controlegetal niet klopt. */
+export function parseIban(text) {
+  const s = String(text ?? '').replace(/\s/g, '').toUpperCase();
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(s)) return null;
+  const digits = (s.slice(4) + s.slice(0, 4)).replace(/[A-Z]/g, c => c.charCodeAt(0) - 55);
+  return BigInt(digits) % 97n === 1n ? s : null;
+}
+
+/** Saldo van een rekening: de som van de potjes, of het eigen saldo als er geen potjes zijn. */
+export function accountBalance(account, accounts) {
+  const pots = accounts.filter(a => a.parent_id === account.id);
+  return pots.length ? pots.reduce((n, p) => n + p.balance_cents, 0) : account.balance_cents;
+}
+
+/**
+ * Verwacht saldo aan het eind van elke maand uit forecast(). `balance` klopte op de dag `since`;
+ * boekingen tot en met die dag zitten er al in en tellen dus niet nog eens mee.
+ */
+export function balancesAhead(months, transactions, balance, since) {
+  const now = months[0].month;
+  const booked = f => totals(transactions.filter(f)).over;
+  let saldo = balance + booked(t => t.date > since && monthOf(t.date) < now)
+    - booked(t => t.date <= since && monthOf(t.date) === now);
+  return months.map(m => ({ month: m.month, balance: saldo += m.over }));
 }
 
 /** CSV voor Excel in het Nederlands: puntkomma's, komma als decimaalteken. */
