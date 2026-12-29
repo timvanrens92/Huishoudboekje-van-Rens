@@ -6,7 +6,7 @@ import {
   parseAmount, parseBalance, parseIban, formatAmount, formatRound, amountInput, isoDate, monthOf, shiftMonth,
   occurrencesBetween, perMonth, totals, byCategory, forecast, accountBalance, balancesAhead, toCsv,
 } from './lib.js';
-import { decode, readBankFile, addKeys, uniqueRows, prepare } from './import.js';
+import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports } from './import.js';
 import { pdfPages, readRaboPdf } from './rabopdf.js';
 
 const URL_ = import.meta.env.VITE_SUPABASE_URL;
@@ -582,6 +582,7 @@ function balancesForm() {
 async function menu() {
   openDialog('Menu', `<div class="stack"><p class="muted">Ingelogd als ${esc(memberName(S.user))}</p>
     <button class="btn ghost" data-act="import">Importeren van je bank</button>
+    <button class="btn ghost" data-act="undo-import">Import ongedaan maken</button>
     <button class="btn ghost" data-act="export">Alles downloaden voor Excel</button>
     <button class="btn ghost" data-act="mfa">Inloggen in twee stappen</button>
     <button class="btn ghost" data-act="password">Wachtwoord wijzigen</button>
@@ -619,11 +620,13 @@ function importDialog() {
       } catch (e) { return show('dialogMsg', `${file.name}: ${e.message}`); }
     }
     try { await loadData(); } catch (e) { return show('dialogMsg', errorText(e)); }
-    importPreview(prepare(uniqueRows(rows), S.transactions, S.categories), bad);
+    const own = (S.accounts ?? []).map(a => a.iban);
+    const unique = uniqueRows(rows);
+    importPreview(prepare(unique, S.transactions, S.categories, own), bad, unique, warnings(unique, today(), own));
   });
 }
 
-function importPreview({ accounts, known, matches, groups }, bad) {
+function importPreview({ accounts, known, matches, groups }, bad, rows, doubts) {
   const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   const notes = [
     known && `${count(known, 'regel was', 'regels waren')} al geïmporteerd.`,
@@ -635,27 +638,51 @@ function importPreview({ accounts, known, matches, groups }, bad) {
   const people = accounts.map((a, i) => `<label>Rekening op ${esc(a.slice(-4))} is van <select name="account-${i}"><option value="">Samen</option>${
     S.members.map(m => `<option value="${esc(m.email)}">${esc(m.name)}</option>`).join('')}</select></label>`).join('');
   const sum = rows => ({ kind: rows[0].kind, amount_cents: rows.reduce((n, r) => n + r.amount_cents, 0) });
+  const NEW = 'new:'; // categorie die pas bij het importeren wordt aangemaakt
+  const fresh = kind => [...new Set(groups.filter(g => g.kind === kind && !g.skip && g.new_category).map(g => g.new_category))].map(n => ({ id: NEW + n, name: `${n} (nieuw)` }));
+  const choices = Object.fromEntries(['uitgave', 'inkomst'].map(kind => [kind, [...S.categories.filter(c => c.kind === kind && !c.archived), ...fresh(kind)].sort(byName)]));
+  const chosen = g => g.category_id || (g.new_category ? NEW + g.new_category : '');
   const groupRow = (g, i) => `<label class="pick"><span class="row"><strong>${esc(g.name)}</strong>${signed(sum(g.rows))}</span>
-    <span class="muted">${g.rows.length === 1 ? shortDate(g.rows[0].date) : `${g.rows.length} keer`}${g.transfer ? ', tussen eigen rekeningen' : ''}</span>
-    <select name="group-${i}" required>${g.category_id ? '' : '<option value="">Kies…</option>'}
-      <option value="skip"${g.transfer ? ' selected' : ''}>Niet importeren</option>
-      ${S.categories.filter(c => c.kind === g.kind && !c.archived).sort(byName).map(c => `<option value="${c.id}"${!g.transfer && c.id === g.category_id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}
+    <span class="muted">${g.rows.length === 1 ? shortDate(g.rows[0].date) : `${g.rows.length} keer`}${{ transfer: ', tussen eigen rekeningen', cancelled: ', incasso die is teruggeboekt' }[g.skip] ?? ''}</span>
+    <select name="group-${i}" required>${chosen(g) || g.skip ? '' : '<option value="">Kies…</option>'}
+      <option value="skip"${g.skip ? ' selected' : ''}>Niet importeren</option>
+      ${choices[g.kind].map(c => `<option value="${esc(c.id)}"${!g.skip && c.id === chosen(g) ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}
     </select></label>`;
+  const period = a => {
+    const dates = rows.filter(r => r.account === a).map(r => r.date).sort();
+    return `${shortDate(dates[0])} t/m ${shortDate(dates.at(-1))}`;
+  };
+  const total = totals(rows);
+  const summary = `<div class="expect">${accounts.map(a => `<p><b>Rekening op ${esc(a.slice(-4))}</b>, ${period(a)}</p>`).join('')}
+    <p class="num">${count(rows.length, 'regel', 'regels')}, ${formatAmount(total.inkomst)} in, ${formatAmount(total.uitgave)} uit</p></div>`;
+  const doubt = doubts.length ? `<div class="notice" role="alert"><b>Klopt dit bestand wel?</b><ul>${doubts.map(d => `<li>${esc(d)}</li>`).join('')}</ul></div>
+    <label class="sure"><input type="checkbox" name="sure" required> Ik heb het gecontroleerd en wil toch importeren</label>` : '';
   const matchRow = ({ row, transaction: t }, i) => `<label class="pick check"><input type="checkbox" name="match-${i}" checked>
     <span><span class="row"><strong>${esc(row.description)}</strong>${signed(row)}</span>
     <span class="muted">${shortDate(row.date)}. Staat er al als ${esc(t.description || categoryName(t.category_id))}, ${shortDate(t.date)}</span></span></label>`;
-  openDialog('Controleer de import', `<form>${notes}${people}
-    ${groups.length ? `<div><h3>Nieuw</h3><p class="muted">Kies per naam een categorie. De app onthoudt je keuze voor de volgende keer.</p><div class="list">${groups.map(groupRow).join('')}</div></div>` : ''}
+  openDialog('Controleer de import', `<form>${summary}${notes}${doubt}${people}
+    ${groups.length ? `<div><h3>Nieuw</h3><p class="muted">Controleer per naam de categorie. De app onthoudt je keuze voor de volgende keer. Een categorie met (nieuw) erachter wordt aangemaakt als je importeert.</p><div class="list">${groups.map(groupRow).join('')}</div></div>` : ''}
     ${matches.length ? `<div><h3>Waarschijnlijk al geboekt</h3><p class="muted">Deze worden niet nog eens toegevoegd. Haal het vinkje weg als het een andere betaling is.</p><div class="list">${matches.map(matchRow).join('')}</div></div>` : ''}
     <button class="btn">Importeren</button></form>`);
   dialog.scrollTop = 0;
 
   onSubmit(dialog.querySelector('form'), async v => {
     show('dialogMsg', '');
+    const import_id = crypto.randomUUID(); // hiermee is deze import later in zijn geheel terug te draaien
     const toTransaction = (r, category_id) => ({
       kind: r.kind, amount_cents: r.amount_cents, category_id, date: r.date, description: r.description,
-      paid_by: v[`account-${accounts.indexOf(r.account)}`] || null, import_key: r.import_key,
+      paid_by: v[`account-${accounts.indexOf(r.account)}`] || null, import_key: r.import_key, import_id,
     });
+    try {
+      for (const [i, g] of groups.entries()) {
+        const value = v[`group-${i}`];
+        if (!value.startsWith(NEW)) continue;
+        const name = value.slice(NEW.length);
+        const existing = () => S.categories.find(c => c.kind === g.kind && !c.archived && c.name === name);
+        if (!existing()) await save('categories', null, { kind: g.kind, name });
+        v[`group-${i}`] = existing().id;
+      }
+    } catch (e) { return show('dialogMsg', errorText(e)); }
     const add = groups.flatMap((g, i) => (v[`group-${i}`] === 'skip' ? [] : g.rows.map(r => toTransaction(r, v[`group-${i}`]))));
     const link = [];
     matches.forEach((m, i) => {
@@ -664,7 +691,7 @@ function importPreview({ accounts, known, matches, groups }, bad) {
     try {
       for (const { row, transaction } of link) {
         if (transaction.import_key) continue; // al geboekt uit een PDF of CSV
-        const rows = await run(sb.from('transactions').update({ import_key: row.import_key }).eq('id', transaction.id).is('import_key', null).select());
+        const rows = await run(sb.from('transactions').update({ import_key: row.import_key, import_id, import_linked: true }).eq('id', transaction.id).is('import_key', null).select());
         rows.forEach(r => put('transactions', r));
       }
       let added = 0;
@@ -681,11 +708,36 @@ function importPreview({ accounts, known, matches, groups }, bad) {
       } else render();
       toast(added === 1 ? '1 boeking toegevoegd' : `${added} boekingen toegevoegd`);
     } catch (e) {
-      show('dialogMsg', /import_key/.test(e?.message) && e.code !== '23505'
+      show('dialogMsg', /import_/.test(e?.message) && e.code !== '23505'
         ? 'De database is nog niet bijgewerkt voor importeren. Voer supabase/schema.sql opnieuw uit in Supabase.' : errorText(e));
       $('dialogMsg').scrollIntoView();
     }
   });
+}
+function undoDialog() {
+  const list = pastImports(S.transactions);
+  const when = at => new Date(at).toLocaleString('nl-NL', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+  openDialog('Import ongedaan maken', list.length ? `<p class="muted">Hiermee verdwijnen alle boekingen uit die import, ook als je ze daarna hebt aangepast. Vaste posten, zelf ingevoerde boekingen en andere imports blijven staan.</p>
+    <div class="list">${list.map(i => {
+      const t = totals(i.added);
+      return `<div class="item"><span><strong>${i.at ? when(i.at) : 'Alleen gekoppeld'}</strong>
+        <span class="muted">${i.added.length} ${i.added.length === 1 ? 'boeking' : 'boekingen'}, ${shortDate(i.from)} t/m ${shortDate(i.until)}<br>${formatAmount(t.inkomst)} in, ${formatAmount(t.uitgave)} uit</span></span>
+        <button class="btn danger" data-undo="${i.id}">Ongedaan maken</button></div>`;
+    }).join('')}</div>` : '<p class="muted">Er is nog niets geïmporteerd.</p>');
+  for (const b of dialog.querySelectorAll('[data-undo]')) {
+    let armed = false;
+    b.onclick = async () => {
+      if (!armed) { armed = true; b.textContent = 'Tik nog eens'; return; }
+      b.disabled = true;
+      try {
+        const n = await run(sb.rpc('undo_import', { which: b.dataset.undo }));
+        await loadData();
+        dialog.close();
+        render();
+        toast(n === 1 ? '1 boeking verwijderd' : `${n} boekingen verwijderd`);
+      } catch (e) { b.disabled = false; show('dialogMsg', errorText(e)); }
+    };
+  }
 }
 function passwordForm() {
   openDialog('Wachtwoord wijzigen', `<form>
@@ -752,7 +804,7 @@ const ACTIONS = {
   'edit-account': el => accountForm(find('accounts', el)),
   'new-pot': el => accountForm({ parent_id: el.dataset.id }),
   balances: balancesForm,
-  menu, import: importDialog, export: exportCsv, password: passwordForm, mfa: mfaDialog, logout,
+  menu, import: importDialog, 'undo-import': undoDialog, export: exportCsv, password: passwordForm, mfa: mfaDialog, logout,
   close: () => dialog.close(),
 };
 document.addEventListener('click', e => {

@@ -59,6 +59,9 @@ Log in en zet via het menu **Inloggen in twee stappen** aan, allebei op je eigen
 3. Controleer de categorieën en tik op **Importeren**.
 
 - Een PDF wordt alleen geaccepteerd als alle bedragen precies optellen tot de totalen die Rabobank erboven zet. Klopt dat niet, dan wordt er niets geïmporteerd.
+- Geld tussen eigen rekeningen en een incasso die is teruggeboekt staan standaard op **Niet importeren**.
+- Bestaat een passende categorie nog niet, dan maakt de app die bij het importeren aan. In de controle staat er dan (nieuw) achter.
+- Verkeerd bestand gekozen? Via **Menu → Import ongedaan maken** draai je één import in zijn geheel terug. Vooraf waarschuwt de app bij een onbekende rekening, een oude periode of een saldo dat niet doorloopt.
 - Perioden mogen overlappen: elke bankregel wordt maar één keer geboekt. Gooi je een geïmporteerde boeking weg, dan komt die bij een volgende import met dezelfde periode wel weer als nieuw in beeld.
 - Een regel met hetzelfde bedrag als een vaste post (hooguit 5 dagen verschil) of een eigen boeking (hooguit 3 dagen) wordt daaraan gekoppeld in plaats van dubbel geboekt. Dat kun je per regel uitzetten.
 - Het bestand zelf wordt niet verstuurd of bewaard. Rekeningnummers uit het bestand worden niet opgeslagen, wel een onleesbaar kenmerk (hash) per regel. Alleen de rekeningnummers die je zelf bij je rekeningen invult, staan in je database.

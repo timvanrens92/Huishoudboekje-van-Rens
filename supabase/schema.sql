@@ -73,6 +73,9 @@ create table if not exists public.transactions (
 create index if not exists transactions_date on public.transactions (date);
 -- Kenmerk van de bankregel (een hash), zodat dezelfde regel maar één keer geboekt kan worden.
 alter table public.transactions add column if not exists import_key text unique;
+-- Bij welke import een boeking hoort. import_linked: de boeking bestond al en is er alleen aan gekoppeld.
+alter table public.transactions add column if not exists import_id uuid;
+alter table public.transactions add column if not exists import_linked boolean not null default false;
 
 -- Rekeningen, met de potjes erbinnen. Het saldo vul je zelf in; balance_date is de dag waarop het klopte.
 create table if not exists public.accounts (
@@ -151,8 +154,23 @@ begin
 end;
 $$;
 
-revoke all on function public.is_member(), public.book_recurring() from public, anon;
-grant execute on function public.is_member(), public.book_recurring() to authenticated;
+-- Draait één import terug: wat erbij kwam verdwijnt, wat er al stond blijft en wordt losgekoppeld.
+create or replace function public.undo_import(which uuid)
+returns integer
+language plpgsql security invoker set search_path = ''
+as $$
+declare n integer;
+begin
+  update public.transactions set import_key = null, import_id = null, import_linked = false
+    where import_id = which and import_linked;
+  delete from public.transactions where import_id = which;
+  get diagnostics n = row_count;
+  return n;
+end;
+$$;
+
+revoke all on function public.is_member(), public.book_recurring(), public.undo_import(uuid) from public, anon;
+grant execute on function public.is_member(), public.book_recurring(), public.undo_import(uuid) to authenticated;
 
 -- 5. Startcategorieën (alleen als er nog geen zijn; in de app aan te passen).
 insert into public.categories (kind, name)

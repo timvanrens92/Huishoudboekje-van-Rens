@@ -129,6 +129,9 @@ dialog .list{margin-top:10px}
 .pick strong{min-width:0;overflow-wrap:anywhere;font-weight:600}
 .pick.check{grid-template-columns:24px 1fr;gap:12px;align-items:start}
 .pick input{width:24px;height:24px;margin:0;accent-color:var(--accent)}
+.notice ul{margin:4px 0 0;padding-left:18px}
+.sure{display:flex;align-items:center;gap:12px}
+.sure input{width:24px;height:24px;flex:none;accent-color:var(--accent)}
 .stack{display:grid;gap:12px}
 .qr{width:200px;height:200px;background:#fff;padding:8px;border-radius:10px;justify-self:center}
 code{overflow-wrap:anywhere;user-select:all}

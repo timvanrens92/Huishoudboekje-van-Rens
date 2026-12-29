@@ -36,6 +36,22 @@ insert into public.transactions (kind, amount_cents, category_id, date, import_k
 select pg_temp.moet((select count(*) = 1 from public.transactions where import_key = 'bankregel'), 'bankregel dubbel geboekt');
 delete from public.transactions where import_key = 'bankregel';
 
+-- Een import terugdraaien raakt alleen die import.
+insert into public.transactions (kind, amount_cents, category_id, date, description, import_key, import_id, import_linked)
+  select c.kind, 100, c.id, '2026-01-03', v.d, v.k, v.i::uuid, v.l from public.categories c, (values
+    ('nieuw', 'k1', '00000000-0000-0000-0000-0000000000c1', false), ('bestond al', 'k2', '00000000-0000-0000-0000-0000000000c1', true),
+    ('andere import', 'k3', '00000000-0000-0000-0000-0000000000c2', false), ('zelf ingevoerd', null, null, false)) v(d, k, i, l)
+  where c.name = 'Boodschappen';
+select pg_temp.als(3);
+select pg_temp.moet(public.undo_import('00000000-0000-0000-0000-0000000000c1') = 0, 'vreemde draait import terug');
+select pg_temp.als(2);
+select pg_temp.moet(public.undo_import('00000000-0000-0000-0000-0000000000c1') = 1, 'import terugdraaien');
+select pg_temp.moet((select array_agg(description order by description) = '{andere import,bestond al,zelf ingevoerd}'
+  from public.transactions where date = '2026-01-03'), 'andere boekingen blijven');
+select pg_temp.moet((select import_key is null and import_id is null and not import_linked from public.transactions where description = 'bestond al'), 'losgekoppeld');
+delete from public.transactions where date = '2026-01-03';
+select pg_temp.als(1);
+
 -- Rekeningen en potjes: samen te zien, en een potje hoort altijd bij een rekening.
 insert into public.accounts (id, kind, name, balance_cents)
   values ('00000000-0000-0000-0000-0000000000cc', 'spaar', 'Spaarrekening', 0);
@@ -71,6 +87,7 @@ select pg_temp.geweigerd('select * from public.transactions', 'anoniem leest boe
 select pg_temp.geweigerd('select * from public.members', 'anoniem leest leden');
 select pg_temp.geweigerd('select * from public.accounts', 'anoniem leest rekeningen');
 select pg_temp.geweigerd('select public.book_recurring()', 'anoniem boekt vaste posten');
+select pg_temp.geweigerd('select public.undo_import(gen_random_uuid())', 'anoniem draait import terug');
 reset role;
 
 -- Inloggen in twee stappen: wachtwoord alleen is niet meer genoeg.
