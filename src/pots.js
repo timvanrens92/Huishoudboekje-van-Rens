@@ -37,6 +37,7 @@ function basisMonths(transfers, now) {
 /**
  * Verwacht verloop per spaarrekening en potje, voor deze maand en de maanden erna.
  * Elke maand komt erbij wat je zelf invulde (monthly_cents), of anders het gemiddelde van wat erin en eruit ging.
+ * Wat als eenmalig is aangevinkt, telt niet mee in dat gemiddelde.
  * Rente groeit elke dag aan en komt in januari op de rekening.
  */
 export function potForecast(accounts, transfers, today, count) {
@@ -52,7 +53,7 @@ export function potForecast(accounts, transfers, today, count) {
     const receiver = pots.length ? interestPot(pots) : account;
     const list = parts.map(a => {
       const sum = (side, f) => transfers.reduce((n, t) => (t[side] === a.id && f(t) ? n + t.amount_cents : n), 0);
-      const mean = side => (basis.length ? Math.round(sum(side, t => basis.includes(monthOf(t.date))) / basis.length) : 0);
+      const mean = side => (basis.length ? Math.round(sum(side, t => !t.one_off && basis.includes(monthOf(t.date))) / basis.length) : 0);
       const [into, out] = [mean('to_id'), mean('from_id')];
       const net = a.monthly_cents ?? into - out;
       // Na de dag van het saldo tellen eerst de bekende overboekingen, en vanaf de laatste daarvan het gemiddelde.

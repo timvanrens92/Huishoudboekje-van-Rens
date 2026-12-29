@@ -197,7 +197,7 @@ function transferItem(t, id) {
   const isPot = S.accounts.find(a => a.id === t.from_id)?.kind === 'potje';
   const paid = isPot && paidAfter(t, S.transactions);
   return `<button class="item" data-act="edit-transfer" data-id="${t.id}"><span><strong>${esc(title)}</strong>
-    <span class="muted">${shortDate(t.date)}${t.description ? `, ${esc(t.description)}` : ''}</span>
+    <span class="muted">${shortDate(t.date)}${t.description ? `, ${esc(t.description)}` : ''}${t.one_off ? ', eenmalig' : ''}</span>
     ${paid ? `<span class="muted paid">Daarna waarschijnlijk betaald: ${esc(paid.description || categoryName(paid.category_id))}, ${shortDate(paid.date)}</span>` : ''}</span>
     ${into === out ? `<span class="num">${amount}</span>` : into ? `<span class="num plus">+ ${amount}</span>` : `<span class="num">− ${amount}</span>`}</button>`;
 }
@@ -329,10 +329,13 @@ function potsAhead() {
   const seen = basis.length === 1 ? monthLabel(basis[0]) : `${basis.length} maanden (${monthLabel(basis[0] ?? monthOf(today()))} t/m ${monthLabel(basis.at(-1) ?? monthOf(today()))})`;
   const group = !!id && potsOf(id).length > 0;
   const own = x.a?.monthly_cents != null;
+  const moves = id && !group && !own ? countedMoves(id, basis) : [];
+  const once = moves.filter(t => t.one_off).length;
   const why = !id ? 'De som van al je spaarrekeningen en potjes.'
     : group ? 'De som van de potjes in deze rekening.'
       : own ? `Je hebt zelf ingevuld: ${change(x.net)} per maand.`
-        : x.into || x.out ? `Geschat op ${change(x.net)} per maand: gemiddeld ${formatAmount(x.into)} erin en ${formatAmount(x.out)} eruit in ${seen}.`
+        : x.into || x.out ? `Geschat op ${change(x.net)} per maand: gemiddeld ${formatAmount(x.into)} erin en ${formatAmount(x.out)} eruit in ${seen}.${once ? ` Zonder ${once === 1 ? '1 eenmalige overboeking' : `${once} eenmalige overboekingen`}.` : ''}`
+          : once ? 'Alle overboekingen van en naar deze plek zijn als eenmalig aangevinkt, dus de app rekent met € 0,00 per maand.'
           : 'De app heeft nog geen overboekingen van of naar deze plek gezien. Vul zelf in wat er per maand bij komt.';
   const interest = points.reduce((n, p) => n + p.interest, 0);
   const row = ([k, item], cls = '') => {
@@ -348,8 +351,9 @@ function potsAhead() {
         <span>Rente tot dan<b class="num">${formatAmount(points.slice(0, points.indexOf(at) + 1).reduce((n, p) => n + p.interest, 0))}</b></span></div>
       ${segButtons('pot-unit', 'Per', UNITS, S.potUnit)}
       ${lineChart(points, at.key, S.potUnit)}
-      ${empty ? `<p class="over-text">Als het zo doorgaat, is ${esc(name)} eind ${monthLabel(empty.month)} leeg. Was er een eenmalige uitgave, vul dan zelf een bedrag per maand in.</p>` : ''}
+      ${empty ? `<p class="over-text">Als het zo doorgaat, is ${esc(name)} eind ${monthLabel(empty.month)} leeg. ${own ? '' : 'Was er een eenmalige opname? Vink die dan hieronder aan.'}</p>` : ''}
       <p class="expect">${why}${interest || !id || x.rated ? '' : group || x.a.kind === 'spaar' ? ' Er is nog geen rente ingevuld.' : ''}</p>
+      ${moves.length ? `<button class="btn ghost" data-act="one-off" data-id="${id}">Eenmalige bedragen aanvinken</button>` : ''}
       ${id ? `<button class="btn ghost" data-act="edit-ahead" data-id="${id}">${group ? 'Rente aanpassen' : x.a.kind === 'spaar' ? 'Bedrag of rente aanpassen' : 'Bedrag per maand aanpassen'}</button>` : ''}
       <details><summary>Bekijk als tabel</summary><table>
         <tr><th>Eind van</th><th>Erbij of eraf</th><th>Rente</th><th>Saldo</th></tr>
@@ -360,9 +364,36 @@ function potsAhead() {
       <div class="list">${items.has('') ? row(['', items.get('')]) : ''}${saving.map(a => row(get(a)) + potsOf(a.id).map(p => row(get(p), ' pot')).join('')).join('')}</div>
       <p class="muted">Tik op een rekening of potje om het verloop te zien.</p></section>
     <section><h2>Zo is het gerekend</h2>
-      <p class="muted">${basis.length ? `Wat er per maand bij komt of af gaat is het gemiddelde van ${basis.length === 1 ? 'alleen ' : ''}${seen}, tenzij je zelf een bedrag invult.` : 'Er zijn nog geen hele maanden met overboekingen om een gemiddelde van te nemen.'} ${basis.length < 3 ? 'Dat is nog weinig, dus zeker de bedragen per jaar zijn een ruwe schatting. Met elke maand die je importeert wordt het beter.' : 'Verder vooruit wordt het onzekerder.'}</p>
+      <p class="muted">${basis.length ? `Wat er per maand bij komt of af gaat is het gemiddelde van ${basis.length === 1 ? 'alleen ' : ''}${seen}, tenzij je zelf een bedrag invult. Wat je als eenmalig aanvinkt, telt niet mee.` : 'Er zijn nog geen hele maanden met overboekingen om een gemiddelde van te nemen.'} ${basis.length < 3 ? 'Dat is nog weinig, dus zeker de bedragen per jaar zijn een ruwe schatting. Met elke maand die je importeert wordt het beter.' : 'Verder vooruit wordt het onzekerder.'}</p>
       <p class="muted">De rente groeit elke dag aan en komt in januari op de rekening${saving.some(a => potsOf(a.id).length) ? ', bij potjes op je vrije spaargeld' : ''}. De rente over dit jaar tot nu toe is geschat met je saldo van nu. Verandert de bank de rente, pas die dan hier aan.</p>
       ${[...items.values()].some(i => i.unplaced) ? '<p class="muted">Overboekingen waarvan het potje onbekend is, tellen niet mee.</p>' : ''}</section>`;
+}
+
+/** De overboekingen waar het gemiddelde van een potje of rekening op rust. */
+const countedMoves = (id, basis) => historyOf(id, S.accounts, S.transfers).filter(t => basis.includes(monthOf(t.date)));
+
+/** Vink in één keer aan wat eenmalig was. */
+function oneOffForm(a) {
+  const { basis } = potForecast(S.accounts, S.transfers, today(), 1);
+  const list = countedMoves(a.id, basis);
+  openDialog(esc(a.name), `<form><p>Vink aan wat eenmalig was. Dat telt dan niet mee in het bedrag per maand. Je saldo verandert er niet door.</p>
+    <div class="list">${list.map((t, i) => `<label class="pick check"><input type="checkbox" name="once-${i}"${t.one_off ? ' checked' : ''}>
+      <span><span class="row"><strong>${t.to_id === a.id ? `Van ${esc(accountName(t.from_id))}` : `Naar ${esc(accountName(t.to_id))}`}</strong><span class="num${t.to_id === a.id ? ' plus' : ''}">${change(t.to_id === a.id ? t.amount_cents : -t.amount_cents)}</span></span>
+      <span class="muted">${shortDate(t.date)}${t.description ? `, ${esc(t.description)}` : ''}</span></span></label>`).join('')}</div>
+    <button class="btn">Opslaan</button></form>`);
+  dialog.scrollTop = 0;
+  onSubmit(dialog.querySelector('form'), async v => {
+    show('dialogMsg', '');
+    try {
+      for (const one_off of [true, false]) {
+        const ids = list.filter((t, i) => !!v[`once-${i}`] === one_off && !!t.one_off !== one_off).map(t => t.id);
+        if (ids.length) (await run(sb.from('transfers').update({ one_off }).in('id', ids).select())).forEach(r => put('transfers', r));
+      }
+      dialog.close();
+      toast('Opgeslagen');
+    } catch (e) { show('dialogMsg', errorText(e)); $('dialogMsg').scrollIntoView(); }
+    render();
+  });
 }
 
 /** Bedrag per maand en, voor een spaarrekening, de rente per schijf. */
@@ -849,12 +880,13 @@ function transferForm(row, toId = '') {
       <label>Naar <select name="to_id" required>${options(row?.to_id ?? toId)}</select></label>
       <label>Datum <input name="date" type="date" value="${row?.date ?? today()}" required></label>
       <label>Omschrijving (mag leeg) <input name="description" maxlength="200" autocomplete="off" value="${esc(row?.description)}"></label>
+      <label class="sure"><input type="checkbox" name="one_off"${row?.one_off ? ' checked' : ''}> Eenmalig, dus niet meetellen in de voorspelling</label>
       <p class="muted">Een overboeking telt niet als inkomst of uitgave. Het saldo verandert niet vanzelf, dat werk je bij met Saldo's bijwerken.</p>`,
     values(v) {
       const amount_cents = parseAmount(v.amount);
       if (!amount_cents) return BAD_AMOUNT;
       if (v.from_id === v.to_id) return 'Van en naar zijn hetzelfde. Kies twee verschillende.';
-      return { amount_cents, from_id: v.from_id, to_id: v.to_id, date: v.date, description: v.description.trim() };
+      return { amount_cents, from_id: v.from_id, to_id: v.to_id, date: v.date, description: v.description.trim(), one_off: !!v.one_off };
     },
   });
 }
@@ -1178,6 +1210,7 @@ const ACTIONS = {
   'pot-unit': el => { Object.assign(S, { potUnit: el.dataset.value, potAt: '' }); render(); },
   'pot-at': el => { S.potAt = el.dataset.value; render(); },
   'pick-pot': el => { S.pot = el.dataset.value; render(); $('potTop').scrollIntoView(); },
+  'one-off': el => oneOffForm(find('accounts', el)),
   'edit-ahead': el => aheadForm(find('accounts', el)),
   'show-category': el => { Object.assign(S, { category: el.dataset.id, search: '', person: '' }); goTab('boekingen'); },
   'new-tx': () => transactionForm(),
