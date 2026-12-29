@@ -4,7 +4,7 @@ import './style.css';
 import { createClient } from '@supabase/supabase-js';
 import {
   parseAmount, parseBalance, parseIban, formatAmount, formatRound, amountInput, isoDate, monthOf, shiftMonth,
-  occurrencesBetween, perMonth, totals, byCategory, forecast, accountBalance, freeBalance, balancesAhead, toCsv,
+  occurrencesBetween, perMonth, totals, byCategory, forecast, accountBalance, freeBalance, toCsv,
 } from './lib.js';
 import { prepareTransfers, historyOf, paidAfter } from './transfers.js';
 import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports, importDue, suggestedCategories } from './import.js';
@@ -182,7 +182,6 @@ const accountsOf = kind => S.accounts.filter(a => a.kind === kind).sort(byAdded)
 const potsOf = id => S.accounts.filter(a => a.parent_id === id).sort(byAdded);
 const balance = a => accountBalance(a, S.accounts);
 const sumBalance = list => list.reduce((n, a) => n + balance(a), 0);
-const lastDate = list => list.reduce((d, a) => (a.balance_date > d ? a.balance_date : d), '');
 const money = cents => `<span class="num${cents < 0 ? ' over-text' : ''}">${formatAmount(cents)}</span>`;
 
 const free = a => freeBalance(a, S.accounts, S.goals);
@@ -421,16 +420,6 @@ function moneyAhead() {
       <div class="list">${list.map(r => `<div class="item"><span><strong>${esc(categoryName(r.category_id))}</strong>
         <span class="muted">${[r.fixed && `${formatAmount(r.fixed)} vast`, r.loose && `${formatAmount(r.loose)} geschat`].filter(Boolean).join(', ')}</span></span>${signed(r)}</div>`).join('')}</div></section>` : '';
   };
-  const paying = accountsOf('betaal');
-  let saldo = `<section><div class="head"><h2>Verwacht saldo</h2><button class="link" data-act="tab" data-tab="rekeningen">Saldo invullen</button></div>
-    <p class="muted">Vul het saldo van je betaalrekeningen in, dan zie je hier wat er aan het eind van elke maand op staat.</p></section>`;
-  if (paying.length) {
-    const since = lastDate(paying);
-    saldo = `<section><h2>Verwacht saldo op je betaalrekeningen</h2>
-      <table><tr><th>Eind van</th><th>Saldo</th></tr>${balancesAhead(months, S.transactions, sumBalance(paying), since)
-        .map(m => `<tr><td>${monthLabel(m.month)}</td><td>${money(m.balance)}</td></tr>`).join('')}</table>
-      <p class="muted">Gerekend vanaf ${formatAmount(sumBalance(paying))} op ${shortDate(since)}. Geld dat je naar je spaarrekening of potjes overzet, gaat hier niet van af, tenzij je het als uitgave boekt.</p></section>`;
-  }
   return `<section>
       <div class="hero"><span class="muted">Verwacht ${x.over < 0 ? 'tekort' : 'over'} in ${monthLabel(x.month)}</span><b>${formatAmount(Math.abs(x.over))}</b></div>
       <div class="flow"><span><span class="key k-in">Inkomsten</span><b class="num">${formatAmount(x.inkomst)}</b></span>
@@ -439,7 +428,6 @@ function moneyAhead() {
     </section>
     ${chart('Komende maanden', months.map(m => ({ m: m.month, ...m })), x.month, 'go-ahead')}
     <p class="muted">Tik op een maand om te zien waar het bedrag uit bestaat.</p>
-    ${saldo}
     ${block('uitgave', 'Verwachte uitgaven')}${block('inkomst', 'Verwachte inkomsten')}`;
 }
 
@@ -486,7 +474,7 @@ const VIEWS = {
 
   rekeningen() {
     if (!S.accounts.length) {
-      return `<section><p class="empty">Voeg je rekeningen en potjes toe, dan zie je hier wat er op staat en rekent de voorspelling met je saldo.</p>
+      return `<section><p class="empty">Voeg je rekeningen en potjes toe, dan zie je hier wat er op staat en bij Voorspelling hoe je potjes en spaarrekeningen verlopen.</p>
         <button class="btn" data-act="new-account">Rekening toevoegen</button></section>`;
     }
     const own = [...accountsOf('betaal'), ...accountsOf('spaar')];
