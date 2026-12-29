@@ -3,10 +3,11 @@
 Een gedeeld huishoudboekje voor twee, op de telefoon en de computer.
 
 - **Overzicht**: wat er deze maand in en uit ging, wat er over is na de vaste lasten die nog komen, en de laatste zes maanden.
+- **Jaaroverzicht** (bij Overzicht): per categorie en per winkel wat je dit jaar uitgaf, naast dezelfde maanden van vorig jaar als die er zijn. Is een categorie in een maand duidelijk hoger dan normaal, dan staat dat bij die maand.
 - **Boekingen**: uitgaven en inkomsten toevoegen, zoeken en filteren op categorie of persoon.
 - **Rekeningen en potjes**: wat er op elke rekening en in elk potje staat. De saldo's werk je zelf bij, in één scherm. Per potje zie je wat erin en eruit ging en wat er daarna waarschijnlijk van betaald is.
-- **Doelen**: spaar voor iets met geld dat al in een potje staat. Je zet een deel van het potje opzij en ziet hoeveel er nog vrij is. Het geld blijft bij de bank in dat potje staan.
-- **Voorspelling**: wat er deze en de komende vijf maanden naar verwachting in en uit gaat, op basis van je vaste posten en het gemiddelde van de afgelopen maanden.
+- **Doelen**: spaar voor iets met geld dat al in een potje staat. Je zet een deel van het potje opzij en ziet hoeveel er nog vrij is. Het geld blijft bij de bank in dat potje staan. Je ziet ook wanneer het doel met het huidige tempo gehaald is.
+- **Voorspelling**: wat er deze en de komende vijf maanden naar verwachting in en uit gaat, op basis van je vaste posten en het gemiddelde van de afgelopen maanden. Daar staat ook of wat je naar potjes wegzet past bij wat er binnenkomt.
 - **Verloop van potjes en sparen** (bij Voorspelling): hoe elke spaarrekening en elk potje zich naar verwachting ontwikkelt, per maand, kwartaal of jaar, met rente. De app schat het bedrag per maand uit je overboekingen; je kunt het ook zelf invullen, en eenmalige bedragen aanvinken zodat ze niet meetellen. De rente vul je per spaarrekening in, met schijven als je bank die heeft.
 - **Vast**: huur, abonnementen en salaris worden op hun datum vanzelf geboekt (per week, 4 weken, maand, kwartaal, half jaar of jaar). De app herkent ze zelf in je boekingen en stelt ze voor; jij kiest wat erbij komt. Is een bedrag het afgelopen jaar gestegen of gedaald, dan staat dat erbij.
 - **Categorieën**: toevoegen, hernoemen en verwijderen.
