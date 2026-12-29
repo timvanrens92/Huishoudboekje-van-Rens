@@ -63,6 +63,15 @@ test('een ouder saldo loopt bij tot vandaag', () => {
   assert.equal(potForecast(old, [], '2027-01-31', 1).items.get('s').balance, 101200);
 });
 
+test('eenmalig telt niet mee in het gemiddelde, wel in het saldo', () => {
+  const list = [account('s', { balance_cents: 10000, balance_date: '2026-05-10' })];
+  const moves = [t('b', 's', '2026-05-01', 3000), { ...t('s', 'b', '2026-05-31', 8000), one_off: true }];
+  const s = potForecast(list, moves, '2026-06-30', 2).items.get('s');
+  assert.deepEqual([s.into, s.out, s.net], [3000, 0, 3000]);
+  assert.equal(s.balance, 5000); // 10000 - 8000 in mei + 3000 in juni
+  assert.equal(potForecast(list, [moves[1]], '2026-06-30', 2).items.get('s').net, 0);
+});
+
 test('zonder overboekingen blijft het saldo staan', () => {
   const { basis, items } = potForecast([account('s', { balance_cents: 700 })], [], '2026-06-10', 3);
   assert.deepEqual(basis, []);

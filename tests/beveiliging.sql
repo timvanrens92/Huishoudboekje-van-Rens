@@ -62,6 +62,7 @@ insert into public.transfers (from_id, to_id, amount_cents, date, import_id)
   select parent_id, id, 100, '2026-12-01', i from public.accounts,
     unnest('{00000000-0000-0000-0000-0000000000d1,00000000-0000-0000-0000-0000000000d2}'::uuid[]) i where kind = 'potje';
 select public.undo_import('00000000-0000-0000-0000-0000000000d1');
+update public.transfers set one_off = true;
 insert into public.goals (account_id, name, target_cents, saved_cents)
   select id, 'Fiets', 80000, 2000 from public.accounts where kind = 'potje';
 select pg_temp.als(2);

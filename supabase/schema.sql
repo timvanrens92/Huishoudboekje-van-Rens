@@ -110,6 +110,8 @@ create table if not exists public.transfers (
   created_at   timestamptz not null default now(),
   check (from_id <> to_id)
 );
+-- Eenmalig: telt niet mee in het gemiddelde per maand bij Voorspelling.
+alter table public.transfers add column if not exists one_off boolean not null default false;
 
 -- Doelen: een deel van het saldo van een rekening of potje dat je opzij zet. Het geld blijft daar gewoon staan.
 create table if not exists public.goals (
