@@ -57,7 +57,12 @@ insert into public.accounts (id, kind, name, balance_cents)
   values ('00000000-0000-0000-0000-0000000000cc', 'spaar', 'Spaarrekening', 0);
 insert into public.accounts (parent_id, kind, name, balance_cents)
   values ('00000000-0000-0000-0000-0000000000cc', 'potje', 'Vakantie', 5000);
+insert into public.transfers (from_id, to_id, amount_cents, date, import_id)
+  select parent_id, id, 100, '2026-12-01', i from public.accounts,
+    unnest('{00000000-0000-0000-0000-0000000000d1,00000000-0000-0000-0000-0000000000d2}'::uuid[]) i where kind = 'potje';
+select public.undo_import('00000000-0000-0000-0000-0000000000d1');
 select pg_temp.als(2);
+select pg_temp.moet((select count(*) = 1 from public.transfers), 'terugdraaien neemt eigen overboekingen mee, partner ziet de rest');
 select pg_temp.moet((select count(*) = 2 from public.accounts), 'partner ziet de rekeningen');
 do $$ begin
   begin insert into public.accounts (kind, name) values ('potje', 'Los'); exception when check_violation then return; end;
@@ -70,6 +75,7 @@ select pg_temp.moet((select count(*) = 0 from public.members), 'vreemde ziet led
 select pg_temp.moet((select count(*) = 0 from public.categories), 'vreemde ziet categorieën');
 select pg_temp.moet((select count(*) = 0 from public.transactions), 'vreemde ziet boekingen');
 select pg_temp.moet((select count(*) = 0 from public.accounts), 'vreemde ziet rekeningen');
+select pg_temp.moet((select count(*) = 0 from public.transfers), 'vreemde ziet overboekingen');
 select pg_temp.geweigerd($$insert into public.categories (kind, name) values ('uitgave', 'X')$$, 'vreemde schrijft');
 select pg_temp.geweigerd($$insert into public.accounts (kind, name) values ('betaal', 'X')$$, 'vreemde maakt rekening');
 delete from public.transactions;
@@ -79,6 +85,7 @@ select pg_temp.moet((select count(*) = 1 from public.transactions), 'vreemde ver
 select pg_temp.moet((select count(*) = 2 from public.accounts), 'vreemde verwijdert rekening');
 delete from public.accounts where parent_id is null;
 select pg_temp.moet((select count(*) = 0 from public.accounts), 'potjes verdwijnen met de rekening');
+select pg_temp.moet((select count(*) = 0 from public.transfers), 'overboekingen verdwijnen met het potje');
 
 -- Zonder inloggen is alles dicht.
 select set_config('request.jwt.claims', '', false);
@@ -86,6 +93,7 @@ set role anon;
 select pg_temp.geweigerd('select * from public.transactions', 'anoniem leest boekingen');
 select pg_temp.geweigerd('select * from public.members', 'anoniem leest leden');
 select pg_temp.geweigerd('select * from public.accounts', 'anoniem leest rekeningen');
+select pg_temp.geweigerd('select * from public.transfers', 'anoniem leest overboekingen');
 select pg_temp.geweigerd('select public.book_recurring()', 'anoniem boekt vaste posten');
 select pg_temp.geweigerd('select public.undo_import(gen_random_uuid())', 'anoniem draait import terug');
 reset role;

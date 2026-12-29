@@ -103,6 +103,7 @@ th:first-child,td:first-child{text-align:left}
 .item.pot .num{font-weight:500}
 form.balances label{grid-template-columns:1fr 9.5em;align-items:center;gap:12px}
 form.balances input{text-align:right}
+.item .paid{display:block}
 .plus{color:var(--accent)}
 .empty{padding:22px 0;color:var(--muted)}
 
