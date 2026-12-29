@@ -6,7 +6,7 @@ Een gedeeld huishoudboekje voor twee, op de telefoon en de computer.
 - **Boekingen**: uitgaven en inkomsten toevoegen, zoeken en filteren op categorie of persoon.
 - **Rekeningen en potjes**: wat er op elke rekening en in elk potje staat. De saldo's werk je zelf bij, in één scherm. Per potje zie je wat erin en eruit ging en wat er daarna waarschijnlijk van betaald is.
 - **Voorspelling**: wat er deze en de komende vijf maanden naar verwachting in en uit gaat, op basis van je vaste posten en het gemiddelde van de afgelopen maanden, en wat er dan op je betaalrekeningen staat.
-- **Vast**: huur, abonnementen en salaris worden op hun datum vanzelf geboekt (per week, 4 weken, maand, kwartaal, half jaar of jaar).
+- **Vast**: huur, abonnementen en salaris worden op hun datum vanzelf geboekt (per week, 4 weken, maand, kwartaal, half jaar of jaar). De app herkent ze zelf in je boekingen en stelt ze voor; jij kiest wat erbij komt.
 - **Budget**: een bedrag per maand per categorie, met een balk die laat zien hoeveel er nog is.
 - **Importeren van je bank**: lees CSV-bestanden van Rabobank en RegioBank (nu ASN Bank) of PDF-afschriften van Rabobank in via het menu.
 - Jullie zien elkaars wijzigingen live, en je kunt alles downloaden voor Excel.
@@ -66,6 +66,8 @@ Log in en zet via het menu **Inloggen in twee stappen** aan, allebei op je eigen
 - Verkeerd bestand gekozen? Via **Menu → Import ongedaan maken** draai je één import in zijn geheel terug. Vooraf waarschuwt de app bij een onbekende rekening, een oude periode of een saldo dat niet doorloopt.
 - Perioden mogen overlappen: elke bankregel wordt maar één keer geboekt. Gooi je een geïmporteerde boeking weg, dan komt die bij een volgende import met dezelfde periode wel weer als nieuw in beeld.
 - Een regel met hetzelfde bedrag als een vaste post (hooguit 5 dagen verschil) of een eigen boeking (hooguit 3 dagen) wordt daaraan gekoppeld in plaats van dubbel geboekt. Dat kun je per regel uitzetten.
+- Is het bedrag van een vaste post veranderd (hooguit een kwart), dan wordt de regel ook gekoppeld en neemt de boeking het bedrag van de bank over.
+- Na het importeren laat de app zien welke **vaste posten** ze herkent: betalingen met een vast ritme, en bij een eerste import ook bijvoorbeeld huur, verzekeringen en salaris. Wat je uitvinkt, stelt dit apparaat niet meer voor.
 - Het bestand zelf wordt niet verstuurd of bewaard. Rekeningnummers uit het bestand worden niet opgeslagen, wel een onleesbaar kenmerk (hash) per regel. Alleen de rekeningnummers die je zelf bij je rekeningen invult, staan in je database.
 - Bestond je database al voordat deze functie er was, voer dan `supabase/schema.sql` nog eens uit.
 

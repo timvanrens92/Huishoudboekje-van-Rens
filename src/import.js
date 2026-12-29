@@ -1,6 +1,6 @@
 // Bankbestanden (CSV) van Rabobank en RegioBank/ASN Bank lezen, zonder browser of database.
 // Getest in tests/import.test.js.
-import { parseAmount } from './lib.js';
+import { parseAmount, payee, looksLike } from './lib.js';
 
 /** Banken leveren UTF-8 of het oudere Windows-1252; een verkeerde keuze verminkt é en ë. */
 export function decode(buffer) {
@@ -145,8 +145,7 @@ export async function addKeys(rows) {
 }
 export const uniqueRows = rows => [...new Map(rows.map(r => [r.import_key, r])).values()];
 
-/** "Albert Heijn 1521" en "ALBERT HEIJN 8810" zijn dezelfde winkel. */
-export const payee = s => clean(s).toLowerCase().replace(/[^\p{L}\s]+/gu, ' ').replace(/\s+/g, ' ').trim() || clean(s).toLowerCase();
+export { payee };
 
 // Eerste gok voor winkels en bedrijven die je nog niet eerder hebt ingedeeld. De eerste treffer telt:
 // abonnementen eerst, want "Disney Plus" is geen supermarkt. Een sterretje staat voor de rest van een woord.
@@ -259,13 +258,21 @@ export function prepare(rows, transactions, categories, ownAccounts = []) {
     return c ? { category_id: c.id } : { category_id: '', new_category: name.slice(0, 40) };
   };
 
+  const skipOf = r => (ours.has(r.other) && r.other !== r.account ? 'transfer' : cancelled.has(r) ? 'cancelled' : '');
+  // Eerst overal hetzelfde bedrag, daarna pas een vaste post waarvan het bedrag veranderd is.
+  const matchOf = new Map();
+  const exact = (t, r) => t.kind === r.kind && t.amount_cents === r.amount_cents && days(t.date, r.date) <= (t.recurring_id ? 5 : 3) && mayMatch(t, r);
+  const changed = (t, r) => !!t.recurring_id && !t.import_key && days(t.date, r.date) <= 5 && looksLike(t, r);
+  for (const fits of [exact, changed]) for (const r of fresh) {
+    if (matchOf.has(r) || skipOf(r)) continue;
+    const match = [...open].filter(t => fits(t, r)).sort((a, b) => days(a.date, r.date) - days(b.date, r.date))[0];
+    if (match) { open.delete(match); matchOf.set(r, match); }
+  }
+
   for (const r of fresh) {
-    const skip = ours.has(r.other) && r.other !== r.account ? 'transfer' : cancelled.has(r) ? 'cancelled' : '';
-    const match = !skip && [...open]
-      .filter(t => t.kind === r.kind && t.amount_cents === r.amount_cents && days(t.date, r.date) <= (t.recurring_id ? 5 : 3) && mayMatch(t, r))
-      .sort((a, b) => days(a.date, r.date) - days(b.date, r.date))[0];
+    const skip = skipOf(r);
+    const match = matchOf.get(r);
     if (match) {
-      open.delete(match);
       matches.push({ row: r, transaction: match });
       continue;
     }
