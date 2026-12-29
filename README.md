@@ -4,7 +4,8 @@ Een gedeeld huishoudboekje voor twee, op de telefoon en de computer.
 
 - **Overzicht**: wat er deze maand in en uit ging, wat er over is na de vaste lasten die nog komen, en de laatste zes maanden.
 - **Boekingen**: uitgaven en inkomsten toevoegen, zoeken en filteren op categorie of persoon.
-- **Voorspelling**: wat er deze en de komende vijf maanden naar verwachting in en uit gaat, op basis van je vaste posten en het gemiddelde van de afgelopen maanden.
+- **Rekeningen en potjes**: wat er op elke rekening en in elk potje staat. De saldo's werk je zelf bij, in één scherm.
+- **Voorspelling**: wat er deze en de komende vijf maanden naar verwachting in en uit gaat, op basis van je vaste posten en het gemiddelde van de afgelopen maanden, en wat er dan op je betaalrekeningen staat.
 - **Vast**: huur, abonnementen en salaris worden op hun datum vanzelf geboekt (per week, 4 weken, maand, kwartaal, half jaar of jaar).
 - **Budget**: een bedrag per maand per categorie, met een balk die laat zien hoeveel er nog is.
 - **Importeren van je bank**: lees CSV-bestanden van Rabobank en RegioBank (nu ASN Bank) of PDF-afschriften van Rabobank in via het menu.
@@ -63,11 +64,11 @@ Log in en zet via het menu **Inloggen in twee stappen** aan, allebei op je eigen
 - Verkeerd bestand gekozen? Via **Menu → Import ongedaan maken** draai je één import in zijn geheel terug. Vooraf waarschuwt de app bij een onbekende rekening, een oude periode of een saldo dat niet doorloopt.
 - Perioden mogen overlappen: elke bankregel wordt maar één keer geboekt. Gooi je een geïmporteerde boeking weg, dan komt die bij een volgende import met dezelfde periode wel weer als nieuw in beeld.
 - Een regel met hetzelfde bedrag als een vaste post (hooguit 5 dagen verschil) of een eigen boeking (hooguit 3 dagen) wordt daaraan gekoppeld in plaats van dubbel geboekt. Dat kun je per regel uitzetten.
-- Het bestand zelf wordt niet verstuurd of bewaard. Rekeningnummers worden niet opgeslagen, wel een onleesbaar kenmerk (hash) per regel.
+- Het bestand zelf wordt niet verstuurd of bewaard. Rekeningnummers uit het bestand worden niet opgeslagen, wel een onleesbaar kenmerk (hash) per regel. Alleen de rekeningnummers die je zelf bij je rekeningen invult, staan in je database.
 - Bestond je database al voordat deze functie er was, voer dan `supabase/schema.sql` nog eens uit.
 
 ## Goed om te weten
-- **Reservekopie**: gratis Supabase-projecten hebben geen automatische back-ups. Gebruik af en toe **Alles downloaden voor Excel** in het menu.
+- **Reservekopie**: gratis Supabase-projecten hebben geen automatische back-ups. Gebruik af en toe **Alles downloaden voor Excel** in het menu. Daar staan je boekingen in, niet de saldo's van rekeningen en potjes.
 - **Pauze**: een gratis project wordt gepauzeerd als het een week nauwelijks gebruikt is. In het Supabase-dashboard zet je het met één klik weer aan.
 - **Telefoon met codes kwijt**: verwijder in Supabase → SQL Editor de koppeling met `delete from auth.mfa_factors where user_id = (select id from auth.users where email = 'jij@voorbeeld.nl');` en stel het opnieuw in.
 

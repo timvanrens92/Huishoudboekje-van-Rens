@@ -50,22 +50,42 @@ select pg_temp.moet((select array_agg(description order by description) = '{ande
   from public.transactions where date = '2026-01-03'), 'andere boekingen blijven');
 select pg_temp.moet((select import_key is null and import_id is null and not import_linked from public.transactions where description = 'bestond al'), 'losgekoppeld');
 delete from public.transactions where date = '2026-01-03';
+select pg_temp.als(1);
+
+-- Rekeningen en potjes: samen te zien, en een potje hoort altijd bij een rekening.
+insert into public.accounts (id, kind, name, balance_cents)
+  values ('00000000-0000-0000-0000-0000000000cc', 'spaar', 'Spaarrekening', 0);
+insert into public.accounts (parent_id, kind, name, balance_cents)
+  values ('00000000-0000-0000-0000-0000000000cc', 'potje', 'Vakantie', 5000);
+select pg_temp.als(2);
+select pg_temp.moet((select count(*) = 2 from public.accounts), 'partner ziet de rekeningen');
+do $$ begin
+  begin insert into public.accounts (kind, name) values ('potje', 'Los'); exception when check_violation then return; end;
+  raise exception 'MISLUKT: potje zonder rekening';
+end $$;
 
 -- Een vreemde met een account ziet en doet niets.
 select pg_temp.als(3);
 select pg_temp.moet((select count(*) = 0 from public.members), 'vreemde ziet leden');
 select pg_temp.moet((select count(*) = 0 from public.categories), 'vreemde ziet categorieën');
 select pg_temp.moet((select count(*) = 0 from public.transactions), 'vreemde ziet boekingen');
+select pg_temp.moet((select count(*) = 0 from public.accounts), 'vreemde ziet rekeningen');
 select pg_temp.geweigerd($$insert into public.categories (kind, name) values ('uitgave', 'X')$$, 'vreemde schrijft');
+select pg_temp.geweigerd($$insert into public.accounts (kind, name) values ('betaal', 'X')$$, 'vreemde maakt rekening');
 delete from public.transactions;
+delete from public.accounts;
 reset role;
 select pg_temp.moet((select count(*) = 1 from public.transactions), 'vreemde verwijdert boeking');
+select pg_temp.moet((select count(*) = 2 from public.accounts), 'vreemde verwijdert rekening');
+delete from public.accounts where parent_id is null;
+select pg_temp.moet((select count(*) = 0 from public.accounts), 'potjes verdwijnen met de rekening');
 
 -- Zonder inloggen is alles dicht.
 select set_config('request.jwt.claims', '', false);
 set role anon;
 select pg_temp.geweigerd('select * from public.transactions', 'anoniem leest boekingen');
 select pg_temp.geweigerd('select * from public.members', 'anoniem leest leden');
+select pg_temp.geweigerd('select * from public.accounts', 'anoniem leest rekeningen');
 select pg_temp.geweigerd('select public.book_recurring()', 'anoniem boekt vaste posten');
 select pg_temp.geweigerd('select public.undo_import(gen_random_uuid())', 'anoniem draait import terug');
 reset role;
