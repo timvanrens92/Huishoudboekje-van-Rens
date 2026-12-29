@@ -525,11 +525,15 @@ function importPreview({ accounts, known, matches, groups }, bad, rows, doubts) 
   const people = accounts.map((a, i) => `<label>Rekening op ${esc(a.slice(-4))} is van <select name="account-${i}"><option value="">Samen</option>${
     S.members.map(m => `<option value="${esc(m.email)}">${esc(m.name)}</option>`).join('')}</select></label>`).join('');
   const sum = rows => ({ kind: rows[0].kind, amount_cents: rows.reduce((n, r) => n + r.amount_cents, 0) });
+  const NEW = 'new:'; // categorie die pas bij het importeren wordt aangemaakt
+  const fresh = kind => [...new Set(groups.filter(g => g.kind === kind && !g.skip && g.new_category).map(g => g.new_category))].map(n => ({ id: NEW + n, name: `${n} (nieuw)` }));
+  const choices = Object.fromEntries(['uitgave', 'inkomst'].map(kind => [kind, [...S.categories.filter(c => c.kind === kind && !c.archived), ...fresh(kind)].sort(byName)]));
+  const chosen = g => g.category_id || (g.new_category ? NEW + g.new_category : '');
   const groupRow = (g, i) => `<label class="pick"><span class="row"><strong>${esc(g.name)}</strong>${signed(sum(g.rows))}</span>
     <span class="muted">${g.rows.length === 1 ? shortDate(g.rows[0].date) : `${g.rows.length} keer`}${{ transfer: ', tussen eigen rekeningen', cancelled: ', incasso die is teruggeboekt' }[g.skip] ?? ''}</span>
-    <select name="group-${i}" required>${g.category_id ? '' : '<option value="">Kies…</option>'}
+    <select name="group-${i}" required>${chosen(g) || g.skip ? '' : '<option value="">Kies…</option>'}
       <option value="skip"${g.skip ? ' selected' : ''}>Niet importeren</option>
-      ${S.categories.filter(c => c.kind === g.kind && !c.archived).sort(byName).map(c => `<option value="${c.id}"${!g.skip && c.id === g.category_id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}
+      ${choices[g.kind].map(c => `<option value="${esc(c.id)}"${!g.skip && c.id === chosen(g) ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}
     </select></label>`;
   const period = a => {
     const dates = rows.filter(r => r.account === a).map(r => r.date).sort();
@@ -544,7 +548,7 @@ function importPreview({ accounts, known, matches, groups }, bad, rows, doubts) 
     <span><span class="row"><strong>${esc(row.description)}</strong>${signed(row)}</span>
     <span class="muted">${shortDate(row.date)}. Staat er al als ${esc(t.description || categoryName(t.category_id))}, ${shortDate(t.date)}</span></span></label>`;
   openDialog('Controleer de import', `<form>${summary}${notes}${doubt}${people}
-    ${groups.length ? `<div><h3>Nieuw</h3><p class="muted">Kies per naam een categorie. De app onthoudt je keuze voor de volgende keer.</p><div class="list">${groups.map(groupRow).join('')}</div></div>` : ''}
+    ${groups.length ? `<div><h3>Nieuw</h3><p class="muted">Controleer per naam de categorie. De app onthoudt je keuze voor de volgende keer. Een categorie met (nieuw) erachter wordt aangemaakt als je importeert.</p><div class="list">${groups.map(groupRow).join('')}</div></div>` : ''}
     ${matches.length ? `<div><h3>Waarschijnlijk al geboekt</h3><p class="muted">Deze worden niet nog eens toegevoegd. Haal het vinkje weg als het een andere betaling is.</p><div class="list">${matches.map(matchRow).join('')}</div></div>` : ''}
     <button class="btn">Importeren</button></form>`);
   dialog.scrollTop = 0;
@@ -556,6 +560,16 @@ function importPreview({ accounts, known, matches, groups }, bad, rows, doubts) 
       kind: r.kind, amount_cents: r.amount_cents, category_id, date: r.date, description: r.description,
       paid_by: v[`account-${accounts.indexOf(r.account)}`] || null, import_key: r.import_key, import_id,
     });
+    try {
+      for (const [i, g] of groups.entries()) {
+        const value = v[`group-${i}`];
+        if (!value.startsWith(NEW)) continue;
+        const name = value.slice(NEW.length);
+        const existing = () => S.categories.find(c => c.kind === g.kind && !c.archived && c.name === name);
+        if (!existing()) await save('categories', null, { kind: g.kind, name });
+        v[`group-${i}`] = existing().id;
+      }
+    } catch (e) { return show('dialogMsg', errorText(e)); }
     const add = groups.flatMap((g, i) => (v[`group-${i}`] === 'skip' ? [] : g.rows.map(r => toTransaction(r, v[`group-${i}`]))));
     const link = [];
     matches.forEach((m, i) => {

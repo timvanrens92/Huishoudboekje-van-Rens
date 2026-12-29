@@ -20,7 +20,7 @@ test('Rabobank', () => {
     rabo(1, '2026-12-01', '-1.012,50', 'Bakker ""De Korst"", Utrecht'), rabo(2, '2026-12-02', '+2500,00', 'Werkgever'),
     rabo(3, 'kapot', '-1,00', 'x')));
   assert.equal(bad, 1);
-  assert.deepEqual(rows[0], { account: RABO, other: '', date: '2026-12-01', amount_cents: 101250, kind: 'uitgave', description: 'Bakker "De Korst", Utrecht', ref: '1', reversal: false, bankCategory: '', saldo: [111250, 10000] });
+  assert.deepEqual(rows[0], { account: RABO, other: '', date: '2026-12-01', amount_cents: 101250, kind: 'uitgave', description: 'Bakker "De Korst", Utrecht', ref: '1', reversal: false, bankCategory: '', text: '', saldo: [111250, 10000] });
   assert.equal(rows[1].kind, 'inkomst');
   assert.equal(rows[1].amount_cents, 250000);
 });
@@ -97,9 +97,9 @@ test('RegioBank met categoriekolom', async () => {
   const keyed = await addKeys(rows);
   const all = [...cats, { id: 'v', kind: 'uitgave', name: 'Verzekeringen' }, { id: 'u', kind: 'uitgave', name: 'Uit en vrije tijd' }, { id: 's', kind: 'inkomst', name: 'Salaris' }];
   const view = own => prepare(keyed, [], all, own).groups.map(g => [g.name, g.kind, g.rows.length, g.category_id, g.sure, g.skip]);
-  const rest = [['Eetcafe Voorbeeld', 'uitgave', 1, 'u', true, ''], ['Kosten gebruik, betaalrekening', 'uitgave', 1, 'o', true, ''],
+  const rest = [['Eetcafe Voorbeeld', 'uitgave', 1, 'u', true, ''], ['Kosten gebruik, betaalrekening', 'uitgave', 1, '', true, ''],
     ['Polis NV', 'uitgave', 1, 'v', true, '']];
-  const cancelled = [['Polis NV', 'uitgave', 1, 'v', true, 'cancelled'], ['Polis NV', 'inkomst', 1, 'i', false, 'cancelled']];
+  const cancelled = [['Polis NV', 'uitgave', 1, 'v', true, 'cancelled'], ['Polis NV', 'inkomst', 1, '', true, 'cancelled']];
   assert.deepEqual(view(['nl55 rabo 0111 2223 33', null]), [...rest, ['E Voorbeeld', 'inkomst', 1, 'i', false, 'transfer'], ...cancelled]);
   // Onbekende rekening: wel tonen, maar niet als salaris en bovenaan om te kiezen.
   assert.deepEqual(view([]), [['E Voorbeeld', 'inkomst', 1, 'i', false, ''], ...rest, ...cancelled]);
@@ -124,4 +124,15 @@ test('overzicht van eerdere imports', () => {
   const list = pastImports([t('a', '2026-11-30', '2026-12-01T10'), t('a', '2026-11-01', '2026-12-01T10'), t('a', '2026-10-31', '2020', true),
     t('b', '2026-12-05', '2026-12-29T10'), t(null, '2026-12-05', '2026-12-30')]);
   assert.deepEqual(list.map(i => [i.id, i.added.length, i.linked, i.from, i.until]), [['b', 1, 0, '2026-12-05', '2026-12-05'], ['a', 2, 1, '2026-11-01', '2026-11-30']]);
+});
+
+test('stelt ontbrekende categorieën voor', async () => {
+  const line = (nr, amount, name, text, category) => `${regio(nr, '01-12-2026', amount, name, '', text)},'${category}'`;
+  const rows = await addKeys(readBankFile(file(
+    line(1, '-4.00', 'Bank', 'kosten', 'Bankkosten'), line(2, '-9.00', 'Winkel', '', 'Boodschappen'), line(3, '30.00', 'Stroom BV', 'korting', 'Gas water & licht'),
+    line(4, '2000.00', 'Werkgever BV', 'Salaris december', 'Salaris'), line(5, '50.00', 'P Voorbeeld', '', 'Salaris'), line(6, '-7.00', 'Iets', '', 'Overig'),
+    line(7, '-3.00', 'Oud', '', 'Vervallen'))).rows);
+  const got = prepare(rows, [], [...cats, { id: 'x', kind: 'uitgave', name: 'Vervallen', archived: true }]).groups;
+  assert.deepEqual(Object.fromEntries(got.map(g => [g.name, g.new_category ?? g.category_id])), {
+    Bank: 'Bankkosten', Winkel: 'b', 'Stroom BV': 'Teruggaven', 'Werkgever BV': 'Salaris', 'P Voorbeeld': 'i', Iets: 'o', Oud: 'o' });
 });

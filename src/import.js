@@ -58,7 +58,7 @@ function toRow({ account, other, name, text, date, amount, currency, ref, bankCa
     description: (clean(name) || clean(text).split(' >')[0].replace(/^[A-Z]{3,6}\s?\*\s?/i, '') || 'Onbekend').slice(0, 200),
     ref: clean(ref),
     reversal: /^(storno|terugboeking)\b/i.test(clean(text)), // een incasso die is teruggedraaid
-    bankCategory: clean(bankCategory),
+    bankCategory: clean(bankCategory), text: clean(text),
     // Saldo voor en na deze regel, om te zien of er regels ontbreken; de bank geeft er één van de twee.
     saldo: b !== null ? [b, b + change] : a !== null ? [a - change, a] : null,
   };
@@ -168,8 +168,19 @@ const HINTS = [
 // dat plakt de bank ook op geld dat je van je eigen rekening overmaakt.
 const BANK_CATEGORIES = {
   'eten & drinken': 'Uit en vrije tijd', 'gas water & licht': 'Energie en water', 'huur & hypotheek': 'Wonen',
-  'internet tv & bellen': 'Abonnementen', bankkosten: 'Overig', salaris: null, overig: null,
+  'internet tv & bellen': 'Abonnementen', salaris: null, overig: null,
 };
+
+/** Naam van de categorie die bij een bankregel past, ook als die categorie nog niet bestaat; null als het gissen is. */
+function suggest(r) {
+  if (r.kind === 'inkomst' && /(?<!\p{L})(salaris|loon)(?!\p{L})/iu.test(r.text)) return 'Salaris';
+  const label = r.bankCategory?.toLowerCase();
+  const fromBank = label in BANK_CATEGORIES ? BANK_CATEGORIES[label] : r.bankCategory;
+  const name = fromBank || HINTS.find(([, re]) => re.test(payee(r.description)))?.[0] || null;
+  // Geld terug van een winkel of energiebedrijf is geen inkomstensoort op zich.
+  if (r.kind === 'inkomst') return name && !['Salaris', 'Toeslagen'].includes(name) ? 'Teruggaven' : name;
+  return ['Salaris', 'Toeslagen'].includes(name) ? null : name;
+}
 
 const days = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
 
@@ -206,7 +217,12 @@ export function prepare(rows, transactions, categories, ownAccounts = []) {
     learned.set(`${t.kind}|${payee(t.description)}`, t.category_id);
   }
   const active = new Map(categories.filter(c => !c.archived).map(c => [c.id, c]));
-  const named = (kind, name) => [...active.values()].find(c => c.kind === kind && c.name === name)?.id;
+  // Een categorie die je zelf hebt verwijderd, komt niet terug.
+  const pick = (kind, name) => {
+    const c = name && categories.find(x => x.kind === kind && x.name.toLowerCase() === name.toLowerCase());
+    if (!name || c?.archived) return null;
+    return c ? { category_id: c.id } : { category_id: '', new_category: name.slice(0, 40) };
+  };
 
   for (const r of fresh) {
     const skip = ours.has(r.other) && r.other !== r.account ? 'transfer' : cancelled.has(r) ? 'cancelled' : '';
@@ -222,12 +238,10 @@ export function prepare(rows, transactions, categories, ownAccounts = []) {
     const id = `${r.kind}|${skip}|${name}`;
     if (!groups.has(id)) {
       const before = learned.get(`${r.kind}|${name}`);
-      const label = r.bankCategory?.toLowerCase();
-      const fromBank = label && named(r.kind, label in BANK_CATEGORIES ? BANK_CATEGORIES[label] : r.bankCategory);
-      const sure = active.has(before) ? before : fromBank || HINTS.map(([c, re]) => re.test(name) && named(r.kind, c)).find(Boolean);
+      const sure = active.has(before) ? { category_id: before } : pick(r.kind, suggest(r));
       groups.set(id, {
-        name: r.description, kind: r.kind, skip, rows: [],
-        category_id: sure || named(r.kind, 'Overig') || '', sure: !!sure,
+        name: r.description, kind: r.kind, skip, rows: [], sure: !!sure,
+        ...(sure || pick(r.kind, 'Overig') || { category_id: '' }),
       });
     }
     groups.get(id).rows.push(r);
