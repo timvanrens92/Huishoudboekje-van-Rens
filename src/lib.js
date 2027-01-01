@@ -49,6 +49,12 @@ export function payee(text) {
 export const looksLike = (a, b) => a.kind === b.kind && !!payee(a.description) && payee(a.description) === payee(b.description)
   && Math.abs(a.amount_cents - b.amount_cents) <= Math.max(a.amount_cents, b.amount_cents) / 4;
 
+/** Hoort een bankregel bij wat de app zelf vooruit boekte? Het bedrag mag flink schelen (salaris met een extraatje), maar hooguit het dubbele. */
+export const sameExpected = (booked, t) => !!booked.recurring_id && !booked.import_key && booked.kind === t.kind
+  && !!payee(t.description) && payee(booked.description) === payee(t.description)
+  && Math.abs(Date.parse(booked.date) - Date.parse(t.date)) <= 5 * 864e5
+  && Math.max(booked.amount_cents, t.amount_cents) <= 2 * Math.min(booked.amount_cents, t.amount_cents);
+
 /** De i-de keer van een vaste post; de 31e wordt in korte maanden de laatste dag (net als in de database). */
 export function occurrence(r, i) {
   if (r.unit === 'week') {

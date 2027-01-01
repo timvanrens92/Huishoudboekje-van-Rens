@@ -3,14 +3,14 @@ import '@fontsource-variable/figtree';
 import './style.css';
 import { createClient } from '@supabase/supabase-js';
 import {
-  parseAmount, parseBalance, parseIban, formatAmount, formatRound, amountInput, isoDate, monthOf, shiftMonth,
+  payee, parseAmount, parseBalance, parseIban, formatAmount, formatRound, amountInput, isoDate, monthOf, shiftMonth,
   occurrencesBetween, perMonth, totals, byCategory, forecast, accountBalance, freeBalance, toCsv,
 } from './lib.js';
 import { prepareTransfers, historyOf, paidAfter } from './transfers.js';
 import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports, importDue, suggestedCategories } from './import.js';
 import { potForecast, byPeriod, parseRate } from './pots.js';
 import { unusual, byShop, yearOverview, monthlyFit, goalDate, perYear, spreadCosts } from './insights.js';
-import { findRecurring, priceChanges, newAmounts } from './recurring.js';
+import { findRecurring, priceChanges, newAmounts, checkBooked } from './recurring.js';
 import { pdfPages, readRaboPdf } from './rabopdf.js';
 
 const URL_ = import.meta.env.VITE_SUPABASE_URL;
@@ -499,11 +499,70 @@ function monthView() {
       ${expect}
       ${S.month === now ? importReminder() : ''}
     </section>
-    ${unusualBlock()}
+    ${checkBlock()}${unusualBlock()}
     <section><div class="head"><h2>Waar het heen ging</h2><button class="link" data-act="tab" data-tab="categorieen">Aanpassen</button></div>
       ${rows.length ? `<div>${rows.map(c => spentRow(c, spent.get(c.id))).join('')}</div>`
         : '<p class="empty">Nog geen uitgaven deze maand. Voeg er een toe met de plusknop.</p>'}
-    </section>${chart('Laatste zes maanden', data, S.month, 'go-month')}`;
+    </section>${incomeBlock(list)}${chart('Laatste zes maanden', data, S.month, 'go-month')}`;
+}
+
+/** Van wie de inkomsten komen, hoogste eerst; samen precies het bedrag bovenaan. */
+function incomeBlock(list) {
+  const payers = new Map();
+  for (const t of list.filter(x => x.kind === 'inkomst')) {
+    const key = payee(t.description) || t.category_id;
+    payers.set(key, [...(payers.get(key) || []), t]);
+  }
+  const sum = l => l.reduce((n, t) => n + t.amount_cents, 0);
+  const rows = [...payers.values()].sort((a, b) => sum(b) - sum(a));
+  if (!rows.length) return '';
+  const row = l => `<button class="item" data-act="show-payer" data-id="${l[0].id}"><span><strong>${esc(l[0].description || categoryName(l[0].category_id))}</strong>
+    <span class="muted">${[...new Set(l.map(t => esc(categoryName(t.category_id))))].join(', ')}, ${l.length === 1 ? shortDate(l[0].date) : `${l.length} keer`}${l.some(t => t.recurring_id && !t.import_key) ? '. Vooruit geboekt, nog niet gezien bij je bank' : ''}</span></span>
+    <span class="num plus">+ ${formatAmount(sum(l))}</span></button>`;
+  return `<section><div class="head"><h2>Waar het vandaan kwam</h2><span class="muted num">${formatAmount(sum(rows.flat()))}</span></div><div class="list">${rows.map(row).join('')}</div></section>`;
+}
+
+const CHECKED = 'vooruit-gecontroleerd';
+const toCheck = () => checkBooked(S.transactions, savedIds(CHECKED));
+function checkBlock() {
+  const { doubles, unseen } = toCheck();
+  const text = [doubles.length && `${doubles.length === 1 ? '1 boeking staat' : `${doubles.length} boekingen staan`} waarschijnlijk dubbel.`,
+    unseen.length && `${unseen.length === 1 ? '1 vaste post is' : `${unseen.length} vaste posten zijn`} niet bij je bank gezien.`].filter(Boolean).join(' ');
+  return text ? `<section><div class="expect stack"><p><b>${text}</b> De app boekte vooruit, maar je bank gaf iets anders.</p>
+    <button class="btn" data-act="check-booked">Controleren</button></div></section>` : '';
+}
+/** Ruimt op wat vooruit geboekt is en niet klopt; een bankregel blijft altijd staan. */
+function checkDialog() {
+  const { doubles, unseen } = toCheck();
+  if (!doubles.length && !unseen.length) return;
+  openDialog('Klopt dit?', `<form>
+    <p>Wat aangevinkt is, haalt de app weg. Bedragen van je bank blijven altijd staan. Wat je niet aanvinkt, blijft zoals het is.</p>
+    ${doubles.length ? `<div><h3>Waarschijnlijk dubbel</h3><div class="list">${doubles.map(({ booked, bank }, i) => `<label class="pick check"><input type="checkbox" name="double-${i}" checked>
+      <span><strong>${esc(bank.description)}</strong>
+      <span class="row"><span class="muted">Weg, vooruit geboekt op ${shortDate(booked.date)}</span>${signed(booked)}</span>
+      <span class="row"><span class="muted">Blijft, van je bank op ${shortDate(bank.date)}</span>${signed(bank)}</span></span></label>`).join('')}</div></div>` : ''}
+    ${unseen.length ? `<div><h3>Niet gezien bij je bank</h3><p class="muted">Vink dit alleen aan als je alle rekeningen over die periode hebt ingelezen.</p><div class="list">${unseen.map((t, i) => `<label class="pick check"><input type="checkbox" name="unseen-${i}">
+      <span><span class="row"><strong>${esc(t.description)}</strong>${signed(t)}</span><span class="muted">Vooruit geboekt op ${shortDate(t.date)}</span></span></label>`).join('')}</div></div>` : ''}
+    <button class="btn">Opslaan</button></form>`);
+  dialog.scrollTop = 0;
+  onSubmit(dialog.querySelector('form'), async v => {
+    show('dialogMsg', '');
+    const fix = doubles.filter((d, i) => v[`double-${i}`]), gone = unseen.filter((t, i) => v[`unseen-${i}`]);
+    try {
+      const amounts = newAmounts(fix.map(d => ({ row: d.bank, transaction: d.booked })), S.recurring, S.transactions);
+      for (const { booked, bank } of fix) {
+        await remove('transactions', booked.id); // eerst weg: een vaste post kan maar één boeking per dag hebben
+        await save('transactions', bank.id, { recurring_id: booked.recurring_id });
+      }
+      for (const t of gone) await remove('transactions', t.id);
+      for (const [id, amount_cents] of amounts) await save('recurring', id, { amount_cents });
+    } catch (e) { render(); show('dialogMsg', errorText(e)); return $('dialogMsg').scrollIntoView(); }
+    saveIds(CHECKED, [...doubles.filter(d => !fix.includes(d)).map(d => d.booked), ...unseen.filter(t => !gone.includes(t))]);
+    dialog.close();
+    render();
+    const n = fix.length + gone.length;
+    toast(n ? `${n === 1 ? '1 boeking' : `${n} boekingen`} verwijderd` : 'Alles blijft staan');
+  });
 }
 
 /** Wat deze maand duidelijk hoger is dan normaal. */
@@ -812,12 +871,15 @@ function recurringForm(row) {
 
 // Wat je niet als vaste post wilt, onthoudt dit apparaat; alleen id's van boekingen, geen namen of bedragen.
 const SKIPPED = 'vast-overgeslagen';
-function skippedIds() {
-  try { return new Set(JSON.parse(localStorage.getItem(SKIPPED))); } catch { return new Set(); }
+function savedIds(key) {
+  try { return new Set(JSON.parse(localStorage.getItem(key))); } catch { return new Set(); }
 }
-function skipRecurring(list) {
-  try { localStorage.setItem(SKIPPED, JSON.stringify([...new Set([...skippedIds(), ...list.map(t => t.id)])])); } catch { /* opslag uit of vol: dan niet onthouden */ }
+function saveIds(key, list) {
+  if (!list.length) return;
+  try { localStorage.setItem(key, JSON.stringify([...new Set([...savedIds(key), ...list.map(t => t.id)])])); } catch { /* opslag uit of vol: dan niet onthouden */ }
 }
+const skippedIds = () => savedIds(SKIPPED);
+const skipRecurring = list => saveIds(SKIPPED, list);
 function unskipRecurring() {
   try { localStorage.removeItem(SKIPPED); } catch { /* opslag uit: er is niets onthouden */ }
   render();
@@ -1206,12 +1268,13 @@ function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
       if (v[`match-${i}`]) link.push(m); else add.push(toTransaction(m.row, m.transaction.category_id));
     });
     try {
+      const before = [...S.transactions]; // zoals het was voor het koppelen
       for (const { row, transaction } of link) {
         if (transaction.import_key) continue; // al geboekt uit een PDF of CSV
         const rows = await run(sb.from('transactions').update({ amount_cents: row.amount_cents, import_key: row.import_key, import_id, import_linked: true }).eq('id', transaction.id).is('import_key', null).select());
         rows.forEach(r => put('transactions', r));
       }
-      for (const [id, amount_cents] of newAmounts(link, S.recurring)) await save('recurring', id, { amount_cents });
+      for (const [id, amount_cents] of newAmounts(link, S.recurring, before)) await save('recurring', id, { amount_cents });
       for (const { id, key, value } of moved.links) await save('transfers', id, { [key]: value });
       const transfers = moved.groups.flatMap((g, i) => {
         const pot = v[`transfer-${i}`];
@@ -1344,6 +1407,8 @@ const ACTIONS = {
   'new-rec': () => recurringForm(),
   'edit-rec': el => recurringForm(find('recurring', el)),
   'found-rec': foundDialog,
+  'check-booked': checkDialog,
+  'show-payer': el => { Object.assign(S, { everywhere: false, category: '', person: '', search: find('transactions', el).description }); goTab('boekingen'); },
   'unskip-rec': unskipRecurring,
   'new-cat': () => categoryForm(),
   'edit-cat': el => categoryForm(find('categories', el)),
