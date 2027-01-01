@@ -1,6 +1,6 @@
 // Bankbestanden (CSV) van Rabobank en RegioBank/ASN Bank lezen, zonder browser of database.
 // Getest in tests/import.test.js.
-import { parseAmount, payee, looksLike, isoDate } from './lib.js';
+import { parseAmount, payee, looksLike, sameExpected, isoDate } from './lib.js';
 
 /** Banken leveren UTF-8 of het oudere Windows-1252; een verkeerde keuze verminkt é en ë. */
 export function decode(buffer) {
@@ -259,11 +259,11 @@ export function prepare(rows, transactions, categories, ownAccounts = []) {
   };
 
   const skipOf = r => (ours.has(r.other) && r.other !== r.account ? 'transfer' : cancelled.has(r) ? 'cancelled' : '');
-  // Eerst overal hetzelfde bedrag, daarna pas een vaste post waarvan het bedrag veranderd is.
+  // Eerst overal hetzelfde bedrag, daarna een vaste post die iets anders kost, en dan pas een die flink afwijkt.
   const matchOf = new Map();
   const exact = (t, r) => t.kind === r.kind && t.amount_cents === r.amount_cents && days(t.date, r.date) <= (t.recurring_id ? 5 : 3) && mayMatch(t, r);
-  const changed = (t, r) => !!t.recurring_id && !t.import_key && days(t.date, r.date) <= 5 && looksLike(t, r);
-  for (const fits of [exact, changed]) for (const r of fresh) {
+  const changed = (t, r) => sameExpected(t, r) && looksLike(t, r);
+  for (const fits of [exact, changed, sameExpected]) for (const r of fresh) {
     if (matchOf.has(r) || skipOf(r)) continue;
     const match = [...open].filter(t => fits(t, r)).sort((a, b) => days(a.date, r.date) - days(b.date, r.date))[0];
     if (match) { open.delete(match); matchOf.set(r, match); }
