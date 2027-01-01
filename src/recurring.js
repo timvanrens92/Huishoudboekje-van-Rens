@@ -1,5 +1,5 @@
 // Vaste posten herkennen in de boekingen. Zonder browser of database; getest in tests/recurring.test.js.
-import { payee, occurrence, looksLike, sameExpected } from './lib.js';
+import { payee, occurrence, occurrencesBetween, looksLike, sameExpected } from './lib.js';
 
 const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 864e5;
 // Hoe ver een betaling van de verwachte dag mag liggen, bijvoorbeeld door een weekend.
@@ -157,6 +157,24 @@ export function newAmounts(linked, recurring, transactions = []) {
 }
 
 /**
+ * Bankregels die al binnen zijn vóór de dag waarop de app zou boeken: [{ bank, r, date }]. Zonder koppeling
+ * boekt de app die betaling op `date` nog een keer.
+ */
+export function paidEarly(added, recurring) {
+  const taken = new Set(), out = [];
+  for (const bank of added.filter(t => t.import_key && !t.recurring_id).sort((a, b) => a.date.localeCompare(b.date))) {
+    const until = new Date(Date.parse(bank.date) + 5 * 864e5).toISOString().slice(0, 10);
+    const best = recurring.filter(r => r.booked_until && !taken.has(r.id)).flatMap(r => {
+      const from = r.booked_until > bank.date ? r.booked_until : bank.date;
+      const date = occurrencesBetween(r, from, until)[0];
+      return date && sameExpected({ ...r, recurring_id: r.id, import_key: null, date }, bank) ? [{ bank, r, date }] : [];
+    }).sort((a, b) => Math.abs(a.r.amount_cents - bank.amount_cents) - Math.abs(b.r.amount_cents - bank.amount_cents))[0];
+    if (best) { taken.add(best.r.id); out.push(best); }
+  }
+  return out;
+}
+
+/**
  * Controleert wat de app vooruit boekte tegen wat de bank gaf. `doubles`: de bankregel staat er ook los in, [{ booked, bank }].
  * `unseen`: er is al ruim over die datum heen geïmporteerd, maar de betaling kwam niet. `ignored` zijn id's die je hebt goedgekeurd.
  */
@@ -169,7 +187,9 @@ export function checkBooked(transactions, ignored = new Set()) {
     const off = t => Math.abs(t.amount_cents - booked.amount_cents);
     const bank = [...open].filter(t => sameExpected(booked, t)).sort((a, b) => off(a) - off(b))[0];
     if (bank) { open.delete(bank); doubles.push({ booked, bank }); }
-    else if (until && days(booked.date, until) > 10) unseen.push(booked);
+    // Gaf hetzelfde bedrijf rond die dag een heel ander bedrag, zoals een jaarafrekening, dan hoeven we niet te wachten.
+    else if (days(booked.date, until) > 10 || (booked.date <= until && bankRows.some(t => !t.recurring_id && t.kind === booked.kind
+      && payee(t.description) === payee(booked.description) && Math.abs(days(t.date, booked.date)) <= 5))) unseen.push(booked);
   }
   return { doubles, unseen };
 }

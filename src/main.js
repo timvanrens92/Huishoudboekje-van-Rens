@@ -10,7 +10,7 @@ import { prepareTransfers, historyOf, paidAfter } from './transfers.js';
 import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports, importDue, suggestedCategories } from './import.js';
 import { potForecast, byPeriod, parseRate } from './pots.js';
 import { unusual, byShop, yearOverview, monthlyFit, goalDate, perYear, spreadCosts } from './insights.js';
-import { findRecurring, priceChanges, newAmounts, checkBooked } from './recurring.js';
+import { findRecurring, priceChanges, newAmounts, checkBooked, paidEarly } from './recurring.js';
 import { pdfPages, readRaboPdf } from './rabopdf.js';
 
 const URL_ = import.meta.env.VITE_SUPABASE_URL;
@@ -1292,6 +1292,12 @@ function importPreview({ known, matches, groups }, bad, rows, doubts, moved) {
         rows.forEach(r => put('transactions', r));
         added += rows.length;
       }
+      const early = paidEarly(S.transactions.filter(t => t.import_id === import_id), S.recurring);
+      for (const { bank, r, date } of early) {
+        await save('recurring', r.id, { booked_until: date }); // deze keer boekt de app niet meer zelf
+        await save('transactions', bank.id, { recurring_id: r.id });
+      }
+      for (const [id, amount_cents] of newAmounts(early.map(({ bank, r }) => ({ row: bank, transaction: { recurring_id: r.id, amount_cents: r.amount_cents } })), S.recurring, S.transactions)) await save('recurring', id, { amount_cents });
       savePayers({ ...payers, ...Object.fromEntries(paying.map((a, i) => [payerId(a), v[`account-${i}`]])) });
       dialog.close();
       if (added) {

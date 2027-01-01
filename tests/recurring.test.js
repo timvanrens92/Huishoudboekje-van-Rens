@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findRecurring, priceChanges, newAmounts, checkBooked } from '../src/recurring.js';
+import { findRecurring, priceChanges, newAmounts, checkBooked, paidEarly } from '../src/recurring.js';
 import { forecast } from '../src/lib.js';
 import { prepare } from '../src/import.js';
 
@@ -118,4 +118,19 @@ test('vooruit geboekt salaris en een flink ander bedrag van de bank', () => {
   // Opgezegd: de bank is al ruim verder, maar de betaling kwam niet.
   const gone = { ...tx('2026-12-05', 'Opgezegd', 999), recurring_id: 'o', import_key: null };
   assert.deepEqual(checkBooked([...all, gone]).unseen.map(t => t.id), [gone.id]);
+});
+
+test('bankregel komt voor de geplande dag', () => {
+  const r = { id: 'r', kind: 'uitgave', description: 'Verzekeraar', amount_cents: 5000, every: 1, unit: 'month', start_date: '2026-11-25', booked_until: '2026-12-24' };
+  const bank = tx('2026-12-23', 'Verzekeraar', 5200), later = tx('2026-12-10', 'Verzekeraar', 5000);
+  const dearer = { ...r, id: 's', amount_cents: 9000 };
+  assert.deepEqual(paidEarly([later, bank], [dearer, r]).map(x => [x.bank.id, x.r.id, x.date]), [[bank.id, 'r', '2026-12-25']]);
+  assert.deepEqual(paidEarly([bank], [{ ...r, booked_until: '2026-12-25' }]), []); // al geboekt
+});
+
+test('afrekening in plaats van het vaste bedrag', () => {
+  const booked = { ...tx('2026-12-30', 'Energie', 11000), recurring_id: 'e', import_key: null };
+  const list = [booked, tx('2026-12-29', 'Energie', 40000), tx('2026-12-31', 'Losse winkel', 100)];
+  assert.deepEqual(checkBooked(list), { doubles: [], unseen: [booked] });
+  assert.deepEqual(checkBooked(list.slice(0, 2)).unseen, []); // de bank is nog niet zover
 });
