@@ -2,7 +2,7 @@
 
 Een gedeeld huishoudboekje voor twee, op de telefoon en de computer.
 
-- **Overzicht**: wat er deze maand in en uit ging, wat er over is na de vaste lasten die nog komen, en de laatste zes maanden.
+- **Overzicht**: wat er deze maand in en uit ging, wat er over is na de vaste lasten die nog komen, en de laatste zes maanden. Ontbreekt er nog een bankbestand van een maand, dan staat dat erbij en telt die maand niet mee in gemiddelden.
 - **Jaaroverzicht** (bij Overzicht): per categorie en per winkel wat je dit jaar uitgaf, naast dezelfde maanden van vorig jaar als die er zijn. Is een categorie in een maand duidelijk hoger dan normaal, dan staat dat bij die maand.
 - **Boekingen**: uitgaven en inkomsten toevoegen, zoeken en filteren op categorie of persoon, in één maand of in alle maanden.
 - **Rekeningen en potjes**: wat er op elke rekening en in elk potje staat. De saldo's werk je zelf bij, in één scherm. Per potje zie je wat erin en eruit ging en wat er daarna waarschijnlijk van betaald is.

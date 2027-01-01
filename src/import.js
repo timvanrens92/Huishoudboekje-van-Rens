@@ -55,7 +55,7 @@ function toRow({ account, other, name, text, date, amount, currency, ref, bankCa
     kind: change < 0 ? 'uitgave' : 'inkomst',
     // Bij pinnen staat de winkel vaak alleen in de omschrijving, met achter ">" de plaats en het tijdstip.
     // "CCV*" en dergelijke is de betaaldienst, niet de winkel.
-    description: (clean(name) || clean(text).split(' >')[0].replace(/^[A-Z]{3,6}\s?\*\s?/i, '') || 'Onbekend').slice(0, 200),
+    description: (clean(name) || clean(text).split(/ ?>/)[0].replace(/^[A-Z]{3,6}\s?\*\s?/i, '') || 'Onbekend').slice(0, 200),
     ref: clean(ref),
     reversal: /^(storno|terugboeking)\b/i.test(clean(text)), // een incasso die is teruggedraaid
     bankCategory: clean(bankCategory), text: clean(text),

@@ -10,6 +10,7 @@ import { prepareTransfers, historyOf, paidAfter } from './transfers.js';
 import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports, importDue, suggestedCategories } from './import.js';
 import { potForecast, byPeriod, parseRate } from './pots.js';
 import { unusual, byShop, yearOverview, monthlyFit, goalDate, perYear, spreadCosts } from './insights.js';
+import { missingFiles } from './checks.js';
 import { findRecurring, priceChanges, newAmounts } from './recurring.js';
 import { pdfPages, readRaboPdf } from './rabopdf.js';
 
@@ -446,7 +447,7 @@ function aheadForm(a) {
 }
 
 function moneyAhead() {
-  const { basis, months } = forecast(S.transactions, S.recurring, today());
+  const { basis, months } = forecast(S.transactions, S.recurring, today(), 6, incomplete());
   if (!months.some(m => m.rows.length)) {
     return `<section><p class="empty">Er is nog niets om mee te rekenen. Voeg je vaste posten toe of importeer je bankafschriften, dan zie je hier wat je de komende maanden kunt verwachten.</p>
       <button class="btn" data-act="new-rec">Vaste post toevoegen</button>
@@ -468,6 +469,7 @@ function moneyAhead() {
       <div class="flow"><span><span class="key k-in">Inkomsten</span><b class="num">${formatAmount(x.inkomst)}</b></span>
         <span><span class="key k-out">Uitgaven</span><b class="num">${formatAmount(x.uitgave)}</b></span></div>
       <p class="expect">${why}</p>
+      ${missingNotice([...incomplete()].filter(m => m < monthOf(today()) && m >= shiftMonth(monthOf(today()), -6)))}
     </section>
     ${chart('Komende maanden', months.map(m => ({ m: m.month, ...m })), x.month, 'go-ahead')}
     <p class="muted">Tik op een maand om te zien waar het bedrag uit bestaat.</p>
@@ -475,6 +477,16 @@ function moneyAhead() {
 }
 
 /* ---------- overzicht per maand en jaar ---------- */
+const missing = () => missingFiles(S.transfers, S.accounts, today());
+const incomplete = () => new Set(missing().keys());
+/** Zegt welke bankbestanden er in deze maanden ontbreken, want dan kloppen de totalen niet. */
+function missingNotice(months) {
+  const all = missing();
+  const list = months.sort().flatMap(m => (all.get(m) ?? []).map(a => `${esc(a.name)}${a.bank ? ` (${esc(a.bank)})` : ''} van ${monthLabel(m)}`));
+  return list.length ? `<div class="expect remind"><p><b>Nog niet compleet.</b> Het bankbestand van deze rekening is niet ingelezen, dus daarvan ontbreken inkomsten en uitgaven: ${list.join(', ')}. In gemiddelden telt een onvolledige maand niet mee.</p>
+    <div class="row"><button class="link" data-act="import">Importeren</button></div></div>` : '';
+}
+
 function monthView() {
   const list = inMonth(S.month);
   const t = totals(list);
@@ -497,7 +509,7 @@ function monthView() {
       <div class="flow"><span><span class="key k-in">Inkomsten</span><b class="num">${formatAmount(t.inkomst)}</b></span>
         <span><span class="key k-out">Uitgaven</span><b class="num">${formatAmount(t.uitgave)}</b></span></div>
       ${expect}
-      ${S.month === now ? importReminder() : ''}
+      ${S.month === now ? importReminder() : missingNotice([S.month])}
     </section>
     ${unusualBlock()}
     <section><div class="head"><h2>Waar het heen ging</h2><button class="link" data-act="tab" data-tab="categorieen">Aanpassen</button></div>
@@ -508,7 +520,7 @@ function monthView() {
 
 /** Wat deze maand duidelijk hoger is dan normaal. */
 function unusualBlock() {
-  const found = unusual(S.transactions, S.month);
+  const found = unusual(S.transactions, S.month, incomplete());
   if (!found?.length) return '';
   return `<section><h2>Hoger dan normaal</h2><div class="list">${found.map(x => `<button class="item" data-act="show-category" data-id="${x.category_id}"><span><strong>${esc(categoryName(x.category_id))}</strong>
     <span class="muted">${x.usual ? `normaal ongeveer ${formatAmount(x.usual)}` : 'normaal niets'}</span></span><span class="num">${formatAmount(x.amount)}</span></button>`).join('')}</div></section>`;
@@ -535,6 +547,7 @@ function yearView() {
       <div class="flow"><span><span class="key k-in">Inkomsten</span><b class="num">${formatAmount(y.inkomst)}</b></span>
         <span><span class="key k-out">Uitgaven</span><b class="num">${formatAmount(y.uitgave)}</b></span></div>
       <p class="expect">${months}${y.before ? ` In dezelfde maanden van ${year - 1} gaf je ${formatAmount(y.before.uitgave)} uit.` : ''}</p>
+      ${missingNotice([...incomplete()].filter(m => m.startsWith(year)))}
     </section>
     ${block('Uitgaven per categorie', y.uitgaven, y.uitgave)}
     ${shops.length ? `<section><div class="head"><h2>Per winkel of bedrijf</h2>${shops.length > SHOPS ? '<button class="link" data-act="show-shops">Alles bekijken</button>' : ''}</div>
@@ -564,7 +577,7 @@ const categoryDialog = id => monthsDialog(categoryName(id), thisYear().filter(t 
 
 /** Past wat je wegzet bij wat er binnenkomt? */
 function fitBlock() {
-  const f = monthlyFit(S.transactions, S.transfers, S.accounts, today());
+  const f = monthlyFit(S.transactions, S.transfers, S.accounts, today(), incomplete());
   if (!f || (!f.inkomst && !f.uitgave) || !S.accounts.some(a => a.kind === 'spaar')) return '';
   const near = Math.abs(f.left) < 2500;
   const line = (name, cents, note = '') => `<div class="item"><span><strong>${name}</strong>${note ? `<span class="muted">${note}</span>` : ''}</span><span class="num">${change(cents)}</span></div>`;
