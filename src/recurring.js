@@ -1,5 +1,5 @@
 // Vaste posten herkennen in de boekingen. Zonder browser of database; getest in tests/recurring.test.js.
-import { payee, occurrence, looksLike } from './lib.js';
+import { payee, occurrence, occurrencesBetween, looksLike, sameExpected } from './lib.js';
 
 const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 864e5;
 // Hoe ver een betaling van de verwachte dag mag liggen, bijvoorbeeld door een weekend.
@@ -134,13 +134,62 @@ export function priceChanges(r, transactions, recurring) {
 
 /**
  * Nieuwe bedragen voor vaste posten na een import. `linked` zijn de bankregels met de boeking die er al stond.
- * Heb je het bedrag intussen zelf aangepast, dan blijft jouw bedrag staan.
+ * Heb je het bedrag intussen zelf aangepast, dan blijft jouw bedrag staan. Wijkt het meer dan een kwart af, dan kan het
+ * eenmalig zijn: dan telt het middelste van de laatste drie bedragen, of blijft het oude staan als die er nog niet zijn.
  */
-export function newAmounts(linked, recurring) {
-  const out = new Map();
+export function newAmounts(linked, recurring, transactions = []) {
+  const out = new Map(), done = new Map();
   for (const { row, transaction: t } of [...linked].sort((a, b) => a.row.date.localeCompare(b.row.date))) {
     const r = recurring.find(x => x.id === t.recurring_id);
-    if (r && !t.import_key && t.amount_cents === r.amount_cents) out.set(r.id, row.amount_cents);
+    if (!r || t.import_key || t.amount_cents !== r.amount_cents) continue;
+    const earlier = done.get(r.id) || [];
+    done.set(r.id, [...earlier, row]);
+    const now = out.get(r.id) ?? r.amount_cents;
+    if (Math.abs(now - row.amount_cents) <= Math.max(now, row.amount_cents) / 4) { out.set(r.id, row.amount_cents); continue; }
+    const same = x => x.kind === r.kind && payee(x.description) === payee(r.description);
+    const only = recurring.filter(same).length === 1;
+    const before = [...earlier, ...transactions.filter(x => x.import_key && x.id !== row.id && x.date < row.date
+      && !earlier.includes(x) && (x.recurring_id ? x.recurring_id === r.id : only && same(x)))]
+      .sort((a, b) => a.date.localeCompare(b.date)).slice(-2).map(x => x.amount_cents);
+    if (before.length === 2) out.set(r.id, [...before, row.amount_cents].sort((a, b) => a - b)[1]);
   }
   return [...out].filter(([id, cents]) => recurring.find(r => r.id === id).amount_cents !== cents);
+}
+
+/**
+ * Bankregels die al binnen zijn vóór de dag waarop de app zou boeken: [{ bank, r, date }]. Zonder koppeling
+ * boekt de app die betaling op `date` nog een keer.
+ */
+export function paidEarly(added, recurring) {
+  const taken = new Set(), out = [];
+  for (const bank of added.filter(t => t.import_key && !t.recurring_id).sort((a, b) => a.date.localeCompare(b.date))) {
+    const until = new Date(Date.parse(bank.date) + 5 * 864e5).toISOString().slice(0, 10);
+    const best = recurring.filter(r => r.booked_until && !taken.has(r.id)).flatMap(r => {
+      const from = r.booked_until > bank.date ? r.booked_until : bank.date;
+      const date = occurrencesBetween(r, from, until)[0];
+      return date && sameExpected({ ...r, recurring_id: r.id, import_key: null, date }, bank) ? [{ bank, r, date }] : [];
+    }).sort((a, b) => Math.abs(a.r.amount_cents - bank.amount_cents) - Math.abs(b.r.amount_cents - bank.amount_cents))[0];
+    if (best) { taken.add(best.r.id); out.push(best); }
+  }
+  return out;
+}
+
+/**
+ * Controleert wat de app vooruit boekte tegen wat de bank gaf. `doubles`: de bankregel staat er ook los in, [{ booked, bank }].
+ * `unseen`: er is al ruim over die datum heen geïmporteerd, maar de betaling kwam niet. `ignored` zijn id's die je hebt goedgekeurd.
+ */
+export function checkBooked(transactions, ignored = new Set()) {
+  const bankRows = transactions.filter(t => t.import_key);
+  const until = bankRows.reduce((d, t) => (t.date > d ? t.date : d), '');
+  const open = new Set(bankRows.filter(t => !t.recurring_id));
+  const doubles = [], unseen = [];
+  for (const booked of transactions.filter(t => t.recurring_id && !t.import_key && !ignored.has(t.id)).sort((a, b) => a.date.localeCompare(b.date))) {
+    const off = t => Math.abs(t.amount_cents - booked.amount_cents);
+    const bank = [...open].filter(t => sameExpected(booked, t)).sort((a, b) => off(a) - off(b))[0];
+    if (bank) { open.delete(bank); doubles.push({ booked, bank }); }
+    // Gaf hetzelfde bedrijf rond die dag een heel ander bedrag, zoals een jaarafrekening, dan hoeven we niet te wachten.
+    else if (days(booked.date, until) > 10 || (booked.date <= until && bankRows.some(t => !t.recurring_id && t.kind === booked.kind
+      && payee(t.description) === payee(booked.description) && Math.abs(days(t.date, booked.date)) <= 5))) unseen.push(booked);
+  }
+  return { doubles, unseen };
 }
