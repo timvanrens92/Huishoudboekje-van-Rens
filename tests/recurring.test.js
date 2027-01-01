@@ -132,5 +132,6 @@ test('afrekening in plaats van het vaste bedrag', () => {
   const booked = { ...tx('2026-12-30', 'Energie', 11000), recurring_id: 'e', import_key: null };
   const list = [booked, tx('2026-12-29', 'Energie', 40000), tx('2026-12-31', 'Losse winkel', 100)];
   assert.deepEqual(checkBooked(list), { doubles: [], unseen: [booked] });
+  assert.deepEqual(checkBooked(list, new Set(), new Set([booked.date.slice(0, 7)])).unseen, []); // er ontbreekt nog een bestand
   assert.deepEqual(checkBooked(list.slice(0, 2)).unseen, []); // de bank is nog niet zover
 });

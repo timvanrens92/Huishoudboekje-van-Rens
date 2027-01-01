@@ -93,12 +93,19 @@ export function byCategory(transactions) {
   return m;
 }
 
+/** Laat onvolledige maanden weg, tenzij er dan niets overblijft. */
+export function onlyComplete(months, incomplete) {
+  const full = months.filter(m => !incomplete.has(m));
+  return full.length ? full : months;
+}
+
 /**
  * Verwachting voor deze maand en de maanden erna.
  * Vaste posten tellen op hun eigen datum; de rest is het gemiddelde per categorie van
  * hooguit zes afgelopen maanden. Wat al geboekt is, gaat van dat gemiddelde af.
+ * Maanden in `incomplete` (er ontbreekt een bankbestand) tellen niet mee in het gemiddelde.
  */
-export function forecast(transactions, recurring, today, count = 6) {
+export function forecast(transactions, recurring, today, count = 6, incomplete = new Set()) {
   const now = monthOf(today);
   const key = x => `${x.kind}|${x.category_id}`;
   // Een geïmporteerde betaling die precies op een vaste post lijkt, telt anders dubbel mee.
@@ -112,6 +119,8 @@ export function forecast(transactions, recurring, today, count = 6) {
   // De eerste maand telt alleen mee als die ongeveer vanaf het begin is bijgehouden.
   const first = loose.reduce((d, t) => (t.date < d ? t.date : d), '9999');
   if (basis.length > 1 && basis[0] === monthOf(first) && Number(first.slice(8)) > 7) basis = basis.slice(1);
+
+  basis = onlyComplete(basis, incomplete);
 
   const past = new Map();
   for (const t of loose) if (basis.includes(monthOf(t.date))) past.set(key(t), (past.get(key(t)) || 0) + t.amount_cents);

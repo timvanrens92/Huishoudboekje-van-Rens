@@ -1,18 +1,18 @@
 // Overzichten uit de boekingen: opvallende uitgaven, per winkel, per jaar en of het maandelijks past.
 // Zonder browser of database; getest in tests/insights.test.js.
-import { payee, monthOf, shiftMonth, totals, occurrencesBetween } from './lib.js';
+import { payee, monthOf, shiftMonth, totals, occurrencesBetween, onlyComplete } from './lib.js';
 
-/** Hooguit zes volle maanden met boekingen vóór `month`; een eerste maand die halverwege begint telt niet mee als er meer zijn. */
-export function monthsBefore(month, transactions) {
+/** Hooguit zes volle maanden met boekingen vóór `month`; een eerste maand die halverwege begint telt niet mee als er meer zijn, net als maanden in `incomplete`. */
+export function monthsBefore(month, transactions, incomplete = new Set()) {
   const used = new Set(transactions.map(t => monthOf(t.date)));
   const basis = Array.from({ length: 6 }, (_, i) => shiftMonth(month, i - 6)).filter(m => used.has(m));
   const first = transactions.reduce((d, t) => (t.date < d ? t.date : d), '9999');
-  return basis.length > 1 && basis[0] === monthOf(first) && Number(first.slice(8)) > 7 ? basis.slice(1) : basis;
+  return onlyComplete(basis.length > 1 && basis[0] === monthOf(first) && Number(first.slice(8)) > 7 ? basis.slice(1) : basis, incomplete);
 }
 
 /** Categorieën waar in `month` duidelijk meer aan uitging dan normaal; null als er nog geen twee maanden zijn om mee te vergelijken. */
-export function unusual(transactions, month) {
-  const basis = monthsBefore(month, transactions);
+export function unusual(transactions, month, incomplete) {
+  const basis = monthsBefore(month, transactions, incomplete);
   if (basis.length < 2) return null;
   const now = new Map(), past = new Map();
   for (const t of transactions) {
@@ -81,8 +81,8 @@ export function yearOverview(transactions, year) {
  * `left` is wat er dan op de betaalrekeningen bij komt; onder nul zet je meer weg dan er is. Ook eenmalige bedragen
  * tellen mee, want de uitgave die erbij hoort doet dat ook.
  */
-export function monthlyFit(transactions, transfers, accounts, today) {
-  const basis = monthsBefore(monthOf(today), transactions);
+export function monthlyFit(transactions, transfers, accounts, today, incomplete) {
+  const basis = monthsBefore(monthOf(today), transactions, incomplete);
   if (!basis.length) return null;
   const paying = new Set(accounts.filter(a => a.kind === 'betaal').map(a => a.id));
   const saving = new Set(accounts.filter(a => a.kind === 'spaar' || a.kind === 'potje').map(a => a.id));
