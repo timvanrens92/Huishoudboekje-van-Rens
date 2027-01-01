@@ -11,6 +11,13 @@ function potInText(text, pots) {
   return pots.filter(p => line.includes(` ${payee(p.name)} `)).sort((a, b) => b.name.length - a.name.length)[0]?.id;
 }
 
+/** Het potje dat de bank zelf noemt: achter het laatste "van:" of "naar:"; wat ervoor staat is je eigen omschrijving. */
+function bankPot(text, pots) {
+  const named = String(text ?? '').split(/(?<!\p{L})(?:van|naar):/iu);
+  const end = named.length > 1 ? `${payee(named.at(-1))} ` : '';
+  return pots.filter(p => end.startsWith(`${payee(p.name)} `)).sort((a, b) => b.name.length - a.name.length)[0]?.id;
+}
+
 const MONTH = /(?<!\p{L})(jan(uari)?|feb(ruari)?|maart|mrt|apr(il)?|mei|juni?|juli?|aug(ustus)?|sept?(ember)?|okt(ober)?|nov(ember)?|dec(ember)?)(?!\p{L})/gu;
 /** Omschrijving zonder cijfers en maandnamen, zodat "kapper december" en "kapper januari 2027" hetzelfde zijn. */
 const label = text => (/\p{L}/u.test(text) ? payee(text).replace(MONTH, ' ').replace(/\s+/g, ' ').trim() : '');
@@ -46,8 +53,15 @@ export function prepareTransfers(rows, accounts, transfers, transactions) {
   const booked = new Set(transactions.map(t => t.import_key).filter(Boolean));
   const keys = new Set(transfers.flatMap(t => [t.key_out, t.key_in]).filter(Boolean));
   const open = new Set(transfers);
+  const pots = accounts.filter(a => a.parent_id);
   const rest = [], links = [], items = [];
   let known = 0;
+  // Een paar overboekingen met hetzelfde bedrag op één dag: kies die met hetzelfde potje.
+  const best = (list, pot, strict) => {
+    const named = t => bankPot(t.search ?? t.description, pots);
+    const fit = t => (!pot ? 0 : named(t) === pot ? 3 : named(t) ? 0 : t.from_id === pot || t.to_id === pot ? 2 : 1);
+    return list.filter(t => !strict || !pot || fit(t)).sort((a, b) => fit(b) - fit(a))[0];
+  };
 
   for (const r of [...rows].sort((a, b) => a.date.localeCompare(b.date))) {
     const here = byIban.get(r.account), there = byIban.get(r.other);
@@ -57,13 +71,14 @@ export function prepareTransfers(rows, accounts, transfers, transactions) {
     const key = out ? 'key_out' : 'key_in';
     const from = out ? here : there, to = out ? there : here;
     const same = t => t.amount_cents === r.amount_cents && near(t.date, r.date) && top(t.from_id) === from.id && top(t.to_id) === to.id;
-    // Al vastgelegd uit de andere bestandssoort (PDF of CSV) van dezelfde rekening.
-    const twin = [...open].find(t => same(t) && t[key] && t.date === r.date && isPdf(t[key]) !== isPdf(r.import_key));
-    if (twin) { open.delete(twin); known++; continue; }
-    const old = [...open].find(t => same(t) && !t[key]);
-    if (old) { open.delete(old); links.push({ id: old.id, key, value: r.import_key }); continue; }
     const text = r.text || r.description;
-    const pair = items.find(t => same(t) && !t[key]);
+    const pot = bankPot(`${r.description} ${text}`, pots.filter(p => p.parent_id === from.id || p.parent_id === to.id));
+    // Al vastgelegd uit de andere bestandssoort (PDF of CSV) van dezelfde rekening.
+    const twin = best([...open].filter(t => same(t) && t[key] && t.date === r.date && isPdf(t[key]) !== isPdf(r.import_key)), pot);
+    if (twin) { open.delete(twin); known++; continue; }
+    const old = best([...open].filter(t => same(t) && !t[key]), pot, true);
+    if (old) { open.delete(old); links.push({ id: old.id, key, value: r.import_key }); continue; }
+    const pair = best(items.filter(t => same(t) && !t[key]), pot, true);
     if (pair) { pair[key] = r.import_key; pair.search += ` ${r.description} ${text}`; continue; }
     items.push({ from_id: from.id, to_id: to.id, date: r.date, amount_cents: r.amount_cents, description: text.slice(0, 200), key_out: null, key_in: null, [key]: r.import_key, search: `${r.description} ${text}` });
   }
@@ -75,7 +90,7 @@ export function prepareTransfers(rows, accounts, transfers, transactions) {
     const pots = side ? potsOf(t[side]) : [];
     let pot_id = '';
     if (side) {
-      pot_id = learnedPot(t, transfers.filter(o => top(o.from_id) === t.from_id && top(o.to_id) === t.to_id && pots.some(p => p.id === o[side])), side)
+      pot_id = bankPot(search, pots) || learnedPot(t, transfers.filter(o => top(o.from_id) === t.from_id && top(o.to_id) === t.to_id && pots.some(p => p.id === o[side])), side)
         || potInText(search, pots) || '';
     }
     // Zonder bekend potje staat elke overboeking apart, want ze kunnen naar verschillende potjes gaan.
