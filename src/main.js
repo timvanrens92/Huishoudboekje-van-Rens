@@ -6,7 +6,7 @@ import {
   parseAmount, parseBalance, parseIban, formatAmount, formatRound, amountInput, isoDate, monthOf, shiftMonth,
   occurrencesBetween, perMonth, totals, byCategory, forecast, accountBalance, freeBalance, toCsv,
 } from './lib.js';
-import { prepareTransfers, historyOf, paidAfter } from './transfers.js';
+import { prepareTransfers, historyOf, paidAfter, currentBalance, newBalance, movesSince, sameDayMoves } from './transfers.js';
 import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports, importDue, suggestedCategories } from './import.js';
 import { potForecast, byPeriod, parseRate } from './pots.js';
 import { unusual, byShop, yearOverview, monthlyFit, goalDate, perYear, spreadCosts } from './insights.js';
@@ -181,11 +181,16 @@ const KINDS = [['betaal', 'Betaalrekening', 'Betalen'], ['spaar', 'Spaarrekening
 const byAdded = (a, b) => a.created_at.localeCompare(b.created_at) || byName(a, b);
 const accountsOf = kind => S.accounts.filter(a => a.kind === kind).sort(byAdded);
 const potsOf = id => S.accounts.filter(a => a.parent_id === id).sort(byAdded);
-const balance = a => accountBalance(a, S.accounts);
+const ownBalance = a => currentBalance(a, S.transfers, today());
+const balance = a => accountBalance(a, S.accounts, ownBalance);
+const movable = a => a.kind === 'potje' || (a.kind === 'spaar' && !potsOf(a.id).length);
+/** Overboekingen op de dag van het ingevulde saldo waarvan nog niet gezegd is of ze er al in zaten. */
+const openMoves = a => (movable(a) ? sameDayMoves(a, S.transfers).filter(t => a.same_day?.[t.id] === undefined) : []);
+const openText = a => (openMoves(a).length ? '<span class="change over-text">Zit alles in dit saldo? Tik om te kijken</span>' : '');
 const sumBalance = list => list.reduce((n, a) => n + balance(a), 0);
 const money = cents => `<span class="num${cents < 0 ? ' over-text' : ''}">${formatAmount(cents)}</span>`;
 
-const free = a => freeBalance(a, S.accounts, S.goals);
+const free = a => freeBalance(a, S.accounts, S.goals, ownBalance);
 const accountName = id => S.accounts.find(a => a.id === id)?.name ?? 'Onbekend';
 /** Eén overboeking; vanuit een rekening of potje gezien staat er plus of min voor. */
 function transferItem(t, id) {
@@ -650,8 +655,8 @@ const VIEWS = {
       const pots = potsOf(a.id);
       const day = pots.length ? pots.reduce((d, p) => (p.balance_date < d ? p.balance_date : d), '9999') : a.balance_date;
       return `<button class="item" data-act="show-account" data-id="${a.id}"><span><strong>${esc(a.name)}</strong>
-          <span class="muted">${a.bank ? `${esc(a.bank)}, ` : ''}saldo van ${shortDate(day)}</span></span>${money(balance(a))}</button>
-        ${pots.map(p => `<button class="item pot" data-act="show-account" data-id="${p.id}"><span>${esc(p.name)}</span>${money(p.balance_cents)}</button>`).join('')}`;
+          <span class="muted">${a.bank ? `${esc(a.bank)}, ` : ''}ingevuld op ${shortDate(day)}</span>${openText(a)}</span>${money(balance(a))}</button>
+        ${pots.map(p => `<button class="item pot" data-act="show-account" data-id="${p.id}"><span>${esc(p.name)}${openText(p)}</span>${money(balance(p))}</button>`).join('')}`;
     };
     return `<section>
         <div class="hero"><span class="muted">Samen op betaal- en spaarrekeningen</span><b>${formatAmount(sumBalance(own))}</b></div>
@@ -667,7 +672,7 @@ const VIEWS = {
         return list.length ? `<section><div class="head"><h2>${title}</h2><span class="muted num">${formatAmount(sumBalance(list))}</span></div>
           <div class="list">${list.map(row).join('')}</div></section>` : '';
       }).join('')}
-      <p class="muted">De app is niet met je bank verbonden. Werk de saldo's af en toe zelf bij. Tik op een rekening of potje om te zien wat erin en eruit ging, of om iets aan te passen.</p>
+      <p class="muted">Potjes en spaarrekeningen lopen mee met de overboekingen die je importeert of toevoegt. Het saldo van betaalrekeningen en de rente van je bank vul je zelf in bij Saldo's bijwerken. Tik op een rekening of potje om te zien wat erin en eruit ging, of om iets aan te passen.</p>
       <section><div class="head"><h2>Laatste overboekingen</h2>${S.transfers.length > 5 ? '<button class="link" data-act="transfers">Alles bekijken</button>' : ''}</div>
         ${S.transfers.length ? `<div class="list">${historyOf(null, S.accounts, S.transfers).slice(0, 5).map(t => transferItem(t)).join('')}</div>`
           : '<p class="muted">Hier komt wat je tussen je eigen rekeningen en potjes overzet. Importeer je bankbestand of voeg een overboeking zelf toe.</p>'}
@@ -884,7 +889,7 @@ function accountForm(row) {
       ${isPot ? '' : `<div class="pair"><label>Soort <select name="kind">${KINDS.map(([v, n]) => `<option value="${v}"${v === row?.kind ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
         <label>Bank (mag leeg) <input name="bank" maxlength="40" autocomplete="off" value="${esc(row?.bank)}"></label></div>
         <label>Rekeningnummer (mag leeg, om eigen overboekingen te herkennen) <input name="iban" maxlength="42" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${esc(row?.iban?.replace(/(.{4})(?=.)/g, '$1 '))}"></label>`}
-      ${pots.length ? '<p class="muted">Het saldo van deze rekening is de som van de potjes.</p>' : balanceField('balance', 'Saldo', row?.balance_cents)}
+      ${pots.length ? '<p class="muted">Het saldo van deze rekening is de som van de potjes.</p>' : balanceField('balance', 'Saldo', row?.id ? balance(row) : null)}
       ${first ? '<p class="muted">Vanaf het eerste potje is het saldo van de rekening de som van de potjes. Maak dus ook een potje voor wat je vrij te besteden hebt.</p>' : ''}
       ${row?.id && row.kind === 'spaar' ? `<button class="btn ghost" type="button" data-act="new-pot" data-id="${row.id}">Potje toevoegen</button>` : ''}
       ${row?.id && row.kind !== 'schuld' ? `<p class="muted">Verwijder je ${isPot ? 'dit potje' : 'deze rekening'}, dan verdwijnen de overboekingen${pots.length ? ', potjes' : ''} en doelen die erbij horen ook.</p>` : ''}`,
@@ -900,7 +905,7 @@ function accountForm(row) {
       if (pots.length) return out;
       const cents = parseBalance(v.balance);
       if (cents === null) return BAD_BALANCE;
-      return !row?.id || cents !== row.balance_cents ? { ...out, balance_cents: cents, balance_date: today() } : out;
+      return !row?.id || cents !== balance(row) ? { ...out, ...newBalance(row, cents, S.transfers, today()) } : out;
     },
     async onDelete() {
       const gone = new Set([row.id, ...potsOf(row.id).map(p => p.id)]);
@@ -912,15 +917,46 @@ function accountForm(row) {
   });
 }
 
+/** Hoe het saldo is opgebouwd, met de vraag over overboekingen van de dag waarop het is ingevuld. */
+function balanceSteps(a) {
+  if (!movable(a)) return '';
+  const moves = movesSince(a, S.transfers, today()), same = sameDayMoves(a, S.transfers);
+  const sum = side => moves.reduce((n, t) => n + (t[side] === a.id ? t.amount_cents : 0), 0);
+  const day = shortDate(a.balance_date);
+  return `${moves.length ? `<div class="flow steps"><span>Op ${day}<b class="num">${formatAmount(a.balance_cents)}</b></span><span>Erbij<b class="num plus">+ ${formatAmount(sum('to_id'))}</b></span><span>Eraf<b class="num">− ${formatAmount(sum('from_id'))}</b></span></div>`
+    : `<p class="muted">Saldo ingevuld op ${day}. Sindsdien zijn er geen overboekingen bijgekomen.</p>`}
+    ${same.length ? `<form><h3>Overboekingen van ${day}</h3><p class="muted">Die dag vulde je ook het saldo in. Vink aan wat er toen nog niet in zat, dan telt de app het alsnog mee.</p>
+      <div class="list">${same.map((t, i) => `<label class="pick check"><input type="checkbox" name="same-${i}"${a.same_day?.[t.id] ? ' checked' : ''}>
+        <span class="row"><span>${esc(t.to_id === a.id ? `Van ${accountName(t.from_id)}` : `Naar ${accountName(t.to_id)}`)}<br><span class="muted">${esc(t.description)}</span></span>
+          <span class="num${t.to_id === a.id ? ' plus' : ''}">${t.to_id === a.id ? '+' : '−'} ${formatAmount(t.amount_cents)}</span></span></label>`).join('')}</div>
+      <button class="btn">Opslaan</button></form>` : ''}`;
+}
+
 function accountDialog(a) {
   const pot = a.kind === 'potje';
   const list = historyOf(a.id, S.accounts, S.transfers);
   openDialog(esc(a.name), `<div class="stack"><div class="hero"><span class="muted">${pot ? `Potje in ${esc(accountName(a.parent_id))}` : 'Saldo'}</span><b>${formatAmount(balance(a))}</b></div>
+    ${balanceSteps(a)}
     ${goalsOf(a.id).length ? `<h3>Doelen</h3><div class="list">${goalsOf(a.id).map(goalItem).join('')}</div>${freeText(a)}` : ''}
     <button class="btn ghost" data-act="edit-account" data-id="${a.id}">${pot ? 'Potje' : 'Rekening'} aanpassen</button>
     ${a.kind === 'schuld' ? '' : `<button class="btn ghost" data-act="new-transfer" data-id="${a.id}">Overboeking toevoegen</button>
     <h3>Erin en eruit</h3>${list.length ? `<div class="list">${list.map(t => transferItem(t, a.id)).join('')}</div>`
       : '<p class="muted">Nog geen overboekingen van of naar deze plek.</p>'}`}</div>`);
+  const form = dialog.querySelector('form');
+  if (form) {
+    const same = sameDayMoves(a, S.transfers);
+    onSubmit(form, async v => {
+      try {
+        // Is het saldo intussen op de andere telefoon bijgewerkt, dan hoort dit antwoord er niet meer bij.
+        const rows = await run(sb.from('accounts').update({ same_day: Object.fromEntries(same.map((t, i) => [t.id, !!v[`same-${i}`]])) })
+          .eq('id', a.id).eq('balance_date', a.balance_date).eq('balance_cents', a.balance_cents).select());
+        if (rows.length) put('accounts', rows[0]); else await refresh();
+        render();
+        accountDialog(S.accounts.find(x => x.id === a.id));
+        toast(rows.length ? 'Opgeslagen' : 'Het saldo was net bijgewerkt. Kijk het nog eens na.');
+      } catch (e) { show('dialogMsg', errorText(e)); }
+    });
+  }
   setWidths(dialog);
   dialog.scrollTop = 0;
 }
@@ -1000,7 +1036,7 @@ function transferForm(row, toId = '') {
       <label>Datum <input name="date" type="date" value="${row?.date ?? today()}" required></label>
       <label>Omschrijving (mag leeg) <input name="description" maxlength="200" autocomplete="off" value="${esc(row?.description)}"></label>
       <label class="sure"><input type="checkbox" name="one_off"${row?.one_off ? ' checked' : ''}> Eenmalig, dus niet meetellen in de voorspelling</label>
-      <p class="muted">Een overboeking telt niet als inkomst of uitgave. Het saldo verandert niet vanzelf, dat werk je bij met Saldo's bijwerken.</p>`,
+      <p class="muted">Een overboeking telt niet als inkomst of uitgave. Het saldo van potjes en spaarrekeningen loopt mee, dat van betaalrekeningen niet.</p>`,
     values(v) {
       const amount_cents = parseAmount(v.amount);
       if (!amount_cents) return BAD_AMOUNT;
@@ -1013,7 +1049,7 @@ function transferForm(row, toId = '') {
 /** Alle saldo's in één keer; opslaan betekent dat ze vandaag allemaal kloppen. */
 function balancesForm() {
   const rows = [];
-  const field = (a, label) => { rows.push(a); return balanceField(`b-${a.id}`, esc(label), a.balance_cents); };
+  const field = (a, label) => { rows.push(a); return balanceField(`b-${a.id}`, esc(label), balance(a)); };
   const blocks = KINDS.flatMap(([kind]) => accountsOf(kind)).map(a => {
     const pots = potsOf(a.id);
     const name = a.bank ? `${a.name} (${a.bank})` : a.name;
@@ -1028,7 +1064,7 @@ function balancesForm() {
       return dialog.querySelector(`[name="b-${bad.id}"]`).focus();
     }
     try {
-      await Promise.all(rows.map(a => save('accounts', a.id, { balance_cents: parseBalance(v[`b-${a.id}`]), balance_date: today() })));
+      await Promise.all(rows.map(a => save('accounts', a.id, newBalance(a, parseBalance(v[`b-${a.id}`]), S.transfers, today()))));
       dialog.close();
       toast("Saldo's bijgewerkt");
     } catch (e) { show('dialogMsg', errorText(e)); $('dialogMsg').scrollIntoView(); }

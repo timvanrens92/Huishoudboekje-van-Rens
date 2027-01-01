@@ -140,15 +140,15 @@ export function parseIban(text) {
   return BigInt(digits) % 97n === 1n ? s : null;
 }
 
-/** Saldo van een rekening: de som van de potjes, of het eigen saldo als er geen potjes zijn. */
-export function accountBalance(account, accounts) {
+/** Saldo van een rekening: de som van de potjes, of het eigen saldo als er geen potjes zijn. `of` geeft het saldo van één plek. */
+export function accountBalance(account, accounts, of = a => a.balance_cents) {
   const pots = accounts.filter(a => a.parent_id === account.id);
-  return pots.length ? pots.reduce((n, p) => n + p.balance_cents, 0) : account.balance_cents;
+  return pots.length ? pots.reduce((n, p) => n + of(p), 0) : of(account);
 }
 
 /** Wat er op een rekening of potje nog niet voor een doel opzij staat; min als er meer opzij staat dan erop. */
-export function freeBalance(account, accounts, goals) {
-  return goals.reduce((n, g) => n - (g.account_id === account.id ? g.saved_cents : 0), accountBalance(account, accounts));
+export function freeBalance(account, accounts, goals, of) {
+  return goals.reduce((n, g) => n - (g.account_id === account.id ? g.saved_cents : 0), accountBalance(account, accounts, of));
 }
 
 /** CSV voor Excel in het Nederlands: puntkomma's, komma als decimaalteken. */

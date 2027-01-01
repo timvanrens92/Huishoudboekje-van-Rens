@@ -1,5 +1,6 @@
 // Verloop van spaarrekeningen en potjes. Zonder browser of database; getest in tests/pots.test.js.
 import { monthOf, shiftMonth } from './lib.js';
+import { currentBalance } from './transfers.js';
 
 const dayOf = iso => Number(iso.slice(8));
 const daysIn = month => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).getUTCDate();
@@ -59,8 +60,7 @@ export function potForecast(accounts, transfers, today, count) {
       // Na de dag van het saldo tellen eerst de bekende overboekingen, en vanaf de laatste daarvan het gemiddelde.
       const since = a.balance_date;
       const until = known > since ? known : since;
-      const after = t => t.date > since && t.date <= until;
-      let balance = a.balance_cents + sum('to_id', after) - sum('from_id', after);
+      let balance = currentBalance(a, transfers, until);
       for (let m = monthOf(until); m <= now; m = shiftMonth(m, 1)) {
         balance = step(balance, net * (restOf(m, until) - (m === now ? restOf(m, today) : 0)));
       }

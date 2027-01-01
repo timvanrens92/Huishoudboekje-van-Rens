@@ -78,6 +78,7 @@ alter table public.transactions add column if not exists import_id uuid;
 alter table public.transactions add column if not exists import_linked boolean not null default false;
 
 -- Rekeningen, met de potjes erbinnen. Het saldo vul je zelf in; balance_date is de dag waarop het klopte.
+-- Bij spaarrekeningen en potjes telt de app de overboekingen van na die dag erbij op.
 create table if not exists public.accounts (
   id            uuid primary key default gen_random_uuid(),
   parent_id     uuid references public.accounts (id) on delete cascade,
@@ -94,9 +95,11 @@ create table if not exists public.accounts (
 -- monthly_cents: wat er per maand bij komt of af gaat; leeg betekent dat de app het schat.
 alter table public.accounts add column if not exists interest jsonb check (jsonb_typeof(interest) = 'array');
 alter table public.accounts add column if not exists monthly_cents integer;
+-- Overboekingen van balance_date zelf: {"id": true} telt nog mee, {"id": false} zat al in het saldo.
+alter table public.accounts add column if not exists same_day jsonb not null default '{}' check (jsonb_typeof(same_day) = 'object');
 
 -- Overboekingen tussen eigen rekeningen en potjes; geen inkomsten of uitgaven.
--- Beide rekeningen hebben hun eigen bankregel, vandaar twee kenmerken. Het saldo verandert er niet door.
+-- Beide rekeningen hebben hun eigen bankregel, vandaar twee kenmerken.
 create table if not exists public.transfers (
   id           uuid primary key default gen_random_uuid(),
   from_id      uuid not null references public.accounts (id) on delete cascade,

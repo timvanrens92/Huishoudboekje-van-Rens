@@ -93,6 +93,28 @@ export function historyOf(id, accounts, transfers) {
     .sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at));
 }
 
+/** Overboekingen van de dag waarop het saldo is ingevuld; of die er toen al in zaten, weet alleen de gebruiker (same_day). */
+export const sameDayMoves = (a, transfers) => transfers.filter(t => t.date === a.balance_date && (t.from_id === a.id || t.to_id === a.id));
+
+/** Overboekingen die nog niet in het ingevulde saldo zaten, tot en met `until`. */
+export const movesSince = (a, transfers, until) => transfers.filter(t => (t.from_id === a.id || t.to_id === a.id)
+  && (t.date === a.balance_date ? a.same_day?.[t.id] === true : t.date > a.balance_date && t.date <= until));
+
+/**
+ * Het saldo van nu: het ingevulde saldo plus en min de overboekingen erna.
+ * Alleen voor spaarrekeningen en potjes; op een betaalrekening gebeurt meer dan overboeken.
+ */
+export function currentBalance(a, transfers, today) {
+  if (a.kind !== 'spaar' && a.kind !== 'potje') return a.balance_cents;
+  return movesSince(a, transfers, today).reduce((n, t) => n + (t.to_id === a.id ? t.amount_cents : -t.amount_cents), a.balance_cents);
+}
+
+/** Wat er opgeslagen wordt bij een nieuw saldo; overboekingen van vandaag die al in de app staan, horen daar dan bij. */
+export const newBalance = (a, cents, transfers, today) => ({
+  balance_cents: cents, balance_date: today,
+  same_day: Object.fromEntries(sameDayMoves({ id: a?.id, balance_date: today }, transfers).map(t => [t.id, false])),
+});
+
 /** De betaling die waarschijnlijk uit een potje kwam: zelfde bedrag, binnen een week erna, en er is er maar één. */
 export function paidAfter(transfer, transactions) {
   const found = transactions.filter(t => t.kind === 'uitgave' && t.amount_cents === transfer.amount_cents

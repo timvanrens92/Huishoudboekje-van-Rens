@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { prepareTransfers, historyOf, paidAfter } from '../src/transfers.js';
+import { prepareTransfers, historyOf, paidAfter, currentBalance, newBalance } from '../src/transfers.js';
 
 // Alle rekeningen, namen en bedragen zijn verzonnen.
 const accounts = [
@@ -76,4 +76,16 @@ test('geschiedenis en betaling erna', () => {
   const pay = (date, amount_cents = 500) => ({ kind: 'uitgave', date, amount_cents });
   assert.equal(paidAfter(list[1], [pay('2026-12-04'), pay('2026-12-07'), pay('2026-12-06', 400), pay('2026-12-20')]).date, '2026-12-07');
   assert.equal(paidAfter(list[1], [pay('2026-12-06'), pay('2026-12-07')]), null); // niet te zeggen welke
+});
+
+test('saldo van een potje loopt mee met overboekingen na de dag van invullen', () => {
+  const pot = { id: 'p', kind: 'potje', balance_cents: 10000, balance_date: '2026-05-10', same_day: { c: true, d: false } };
+  const list = [
+    ['a', 'b', 'p', 500, '2026-05-09'], ['c', 'p', 'b', 3000, '2026-05-10'], ['d', 'b', 'p', 700, '2026-05-10'], ['e', 'b', 'p', 90, '2026-05-10'],
+    ['f', 'p', 'b', 2000, '2026-05-12'], ['g', 'b', 'x', 1, '2026-05-12'], ['h', 'b', 'p', 9999, '2026-06-01'],
+  ].map(([id, from_id, to_id, amount_cents, date]) => ({ id, from_id, to_id, amount_cents, date }));
+  assert.equal(currentBalance(pot, list, '2026-05-20'), 5000);
+  assert.equal(currentBalance({ ...pot, kind: 'betaal' }, list, '2026-05-20'), 10000);
+  assert.deepEqual(newBalance(pot, 5000, list, '2026-05-12'), { balance_cents: 5000, balance_date: '2026-05-12', same_day: { f: false } });
+  assert.equal(currentBalance({ ...pot, ...newBalance(pot, 5000, list, '2026-05-12') }, list, '2026-05-20'), 5000);
 });
