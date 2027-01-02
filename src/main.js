@@ -9,7 +9,7 @@ import {
 import { prepareTransfers, historyOf, paidAfter } from './transfers.js';
 import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports, importDue, suggestedCategories } from './import.js';
 import { potForecast, byPeriod, parseRate } from './pots.js';
-import { unusual, byShop, yearOverview, monthlyFit, payingBalance, goalDate, perYear, spreadCosts } from './insights.js';
+import { unusual, byShop, yearOverview, monthlyFit, payingBalance, comingMoves, goalDate, perYear, spreadCosts } from './insights.js';
 import { missingFiles } from './checks.js';
 import { findRecurring, priceChanges, newAmounts, checkBooked, paidEarly } from './recurring.js';
 import { pdfPages, readRaboPdf } from './rabopdf.js';
@@ -498,11 +498,15 @@ function monthView() {
   if (S.month === now) {
     const coming = S.recurring.flatMap(r => occurrencesBetween(r, today(), `${S.month}-31`).map(() => r));
     const c = totals(coming);
-    if (coming.length) {
+    const moves = pay ? comingMoves(S.transfers, S.accounts, today()) : [];
+    if (coming.length || moves.length) {
       const later = totals(list.filter(x => x.date > today())).over; // zelf vooruit ingevoerd
-      const after = pay ? `Daarna staat er <b class="num">${formatAmount(pay.balance + later + c.over)}</b> op je betaalrekeningen, als je niets naar potjes overzet.`
+      const aside = moves.reduce((n, m) => n + m.amount_cents, 0);
+      const parts = [c.uitgave && `${formatAmount(c.uitgave)} aan vaste lasten`, aside && `${formatAmount(aside)} aan vaste overboekingen naar potjes en sparen`].filter(Boolean);
+      const text = `${parts.length ? `Er gaat deze maand nog ${parts.join(' en ')} af. ` : ''}${c.inkomst ? `Er komt nog ${formatAmount(c.inkomst)} aan inkomsten bij. ` : ''}`;
+      const after = pay ? `Daarna staat er <b class="num">${formatAmount(pay.balance + later + c.over - aside)}</b> op je betaalrekeningen, als je ${aside ? 'verder ' : ''}niets naar potjes overzet.`
         : `Daarna is er <b class="num">${formatAmount(t.over + c.over)}</b> over.`;
-      expect = `<p class="expect">Er komt deze maand nog ${formatAmount(c.uitgave)} aan vaste lasten${c.inkomst ? ` en ${formatAmount(c.inkomst)} aan inkomsten` : ''}. ${after}</p>`;
+      expect = `<div class="expect remind"><p>${text}${after}</p>${aside ? '<div class="row"><button class="link" data-act="coming-moves">Bekijk de overboekingen</button></div>' : ''}</div>`;
     }
   }
   const data = Array.from({ length: 6 }, (_, i) => shiftMonth(S.month, i - 5)).map(m => ({ m, ...totals(inMonth(m)) }));
@@ -522,6 +526,13 @@ function monthView() {
       ${rows.length ? `<div>${rows.map(c => spentRow(c, spent.get(c.id))).join('')}</div>`
         : '<p class="empty">Nog geen uitgaven deze maand. Voeg er een toe met de plusknop.</p>'}
     </section>${incomeBlock(list)}${chart('Laatste zes maanden', data, S.month, 'go-month')}`;
+}
+
+/** De vaste overboekingen die deze maand nog komen, zoals herkend in de vorige maanden. */
+function comingMovesDialog() {
+  const list = comingMoves(S.transfers, S.accounts, today());
+  openDialog('Vaste overboekingen deze maand', `<div class="stack"><p class="muted">Deze gingen de laatste twee maanden rond dezelfde dag met hetzelfde bedrag naar een potje of spaarrekening. De app verwacht ze deze maand weer.</p>
+    <div class="list">${list.map(m => `<div class="item"><span><strong>${esc(accountName(m.to_id))}</strong><span class="muted">van ${esc(accountName(m.from_id))}, rond ${shortDate(m.date)}</span></span><span class="num">${formatAmount(m.amount_cents)}</span></div>`).join('')}</div></div>`);
 }
 
 /** Waar het bedrag op de betaalrekeningen vandaan komt en wat er onzeker aan is. */
@@ -1455,6 +1466,7 @@ const ACTIONS = {
   'edit-goal': el => goalForm(find('goals', el)),
   'show-goal': el => goalDialog(find('goals', el)),
   transfers: transfersDialog,
+  'coming-moves': comingMovesDialog,
   'new-pot': el => accountForm({ parent_id: el.dataset.id }),
   balances: balancesForm,
   menu, import: () => importDialog(), 'hide-reminder': hideReminder, 'undo-import': undoDialog, export: exportCsv, password: passwordForm, mfa: mfaDialog, logout,
