@@ -502,9 +502,9 @@ function monthView() {
     if (coming.length || moves.length) {
       const later = totals(list.filter(x => x.date > today())).over; // zelf vooruit ingevoerd
       const aside = moves.reduce((n, m) => n + m.amount_cents, 0);
-      const parts = [c.uitgave && `${formatAmount(c.uitgave)} aan vaste lasten`, aside && `${formatAmount(aside)} aan vaste overboekingen naar potjes en sparen`].filter(Boolean);
+      const parts = [c.uitgave && `${formatAmount(c.uitgave)} aan vaste lasten`, aside && `${formatAmount(aside)} aan vaste overboekingen naar je potjes en sparen`].filter(Boolean);
       const text = `${parts.length ? `Er gaat deze maand nog ${parts.join(' en ')} af. ` : ''}${c.inkomst ? `Er komt nog ${formatAmount(c.inkomst)} aan inkomsten bij. ` : ''}`;
-      const after = pay ? `Daarna staat er <b class="num">${formatAmount(pay.balance + later + c.over - aside)}</b> op je betaalrekeningen, als je ${aside ? 'verder ' : ''}niets naar potjes overzet.`
+      const after = pay ? `Daarna staat er <b class="num">${formatAmount(pay.balance + later + c.over - aside)}</b> op je betaalrekeningen. ${aside ? 'Je vaste overboekingen naar potjes zijn daar dus al af. ' : ''}Losse uitgaven, zoals boodschappen, gaan er nog af.`
         : `Daarna is er <b class="num">${formatAmount(t.over + c.over)}</b> over.`;
       expect = `<div class="expect remind"><p>${text}${after}</p>${aside ? '<div class="row"><button class="link" data-act="coming-moves">Bekijk de overboekingen</button></div>' : ''}</div>`;
     }
@@ -516,8 +516,8 @@ function monthView() {
   return `<section>
       <div class="hero"><span class="muted">${pay ? 'Nu op je betaalrekeningen' : S.month < now ? 'Overgehouden' : 'Nu over'}</span><b>${formatAmount(pay ? pay.balance : t.over)}</b></div>
       ${pay ? payingText(pay) : ''}
-      <div class="flow"><span><span class="key k-in">Inkomsten${pay ? ' deze maand' : ''}</span><b class="num">${formatAmount(t.inkomst)}</b></span>
-        <span><span class="key k-out">Uitgaven${pay ? ' deze maand' : ''}</span><b class="num">${formatAmount(t.uitgave)}</b></span></div>
+      <div class="flow"><span><span class="key k-in">Inkomsten</span><b class="num">${formatAmount(t.inkomst)}</b></span>
+        <span><span class="key k-out">Uitgaven</span><b class="num">${formatAmount(t.uitgave)}</b></span></div>
       ${expect}
       ${S.month === now ? importReminder() : missingNotice([S.month])}
     </section>
