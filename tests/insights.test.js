@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { monthsBefore, unusual, shop, byShop, yearOverview, monthlyFit, payingBalance, comingMoves, goalDate, perYear, spreadCosts } from '../src/insights.js';
+import { monthsBefore, unusual, shop, byShop, yearOverview, monthlyFit, payingBalance, comingMoves, fixedMoves, lowPoint, goalDate, perYear, spreadCosts } from '../src/insights.js';
 
 // Alle bedragen zijn verzonnen.
 const x = (date, amount_cents, category_id = 'a', kind = 'uitgave', description = '') => ({ date, amount_cents, category_id, kind, description });
@@ -98,4 +98,16 @@ test('vaste overboekingen die nog komen', () => {
   assert.deepEqual(got([...list, ...t('b', 'p', 2500, '2026-06-26')], '2026-06-26'), [['s', 15000, '2026-06-22'], ['p', 777, '2026-06-28']]);
   assert.deepEqual(got(list, '2026-06-28', accounts.map(a => ({ ...a, balance_date: '2026-06-28' }))), []);
   assert.deepEqual(got([], '2026-06-02'), []);
+});
+
+test('vaste overboekingen per maand en het laagste punt', () => {
+  const accounts = [{ id: 'b', kind: 'betaal', balance_date: '2026-06-28' }, { id: 's', kind: 'spaar' }];
+  const list = ['2026-04-27', '2026-05-27', '2026-06-27'].map(date => ({ from_id: 'b', to_id: 's', amount_cents: 2500, date }));
+  assert.deepEqual(comingMoves(list, accounts, '2026-06-28'), []); // deze maand al gedaan
+  assert.deepEqual(fixedMoves(list, accounts, '2026-06-28').map(m => [m.amount_cents, m.date]), [[2500, '2026-07-27']]);
+  const e = (date, cents) => ({ date, cents });
+  assert.deepEqual(lowPoint(1000, [e('2026-06-20', 5000), e('2026-06-03', -700), e('2026-06-10', -400), e('2026-06-25', -900)]),
+    { date: '2026-06-10', balance: -100, next: '2026-06-20' });
+  assert.equal(lowPoint(1000, [e('2026-06-20', 5000), e('2026-06-25', -900)]), null);
+  assert.equal(lowPoint(1000, [e('2026-06-25', -900)]), null);
 });

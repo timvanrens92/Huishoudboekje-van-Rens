@@ -114,11 +114,11 @@ export function payingBalance(transactions, transfers, accounts, today) {
 }
 
 /**
- * Vaste overboekingen naar potjes en sparen die deze maand nog van de betaalrekeningen af gaan: [{ from_id, to_id, amount_cents, date }].
+ * Vaste overboekingen van de betaalrekeningen naar potjes en sparen: [{ from_id, to_id, amount_cents, date }]; `date` is de volgende keer.
  * Vast is hetzelfde bedrag naar dezelfde plek, twee maanden achter elkaar. De dag mag verschillen, want sommige gaan met de hand.
- * Was er vorige maand geen, dan is hij gestopt. Valt de dag vóór het ingevulde saldo, dan zit hij daar al in.
+ * Was er vorige maand geen, dan is hij gestopt.
  */
-export function comingMoves(transfers, accounts, today) {
+export function fixedMoves(transfers, accounts, today) {
   const account = new Map(accounts.map(a => [a.id, a]));
   const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 864e5;
   const nextDate = date => occurrencesBetween({ start_date: date, every: 1, unit: 'month' }, date, '9999')[0];
@@ -132,9 +132,26 @@ export function comingMoves(transfers, accounts, today) {
   return [...groups.values()].flatMap(list => {
     const last = list.at(-1), date = nextDate(last.date);
     if (!list.some(t => t !== last && (monthOf(t.date) === shiftMonth(monthOf(last.date), -1) || Math.abs(days(nextDate(t.date), last.date)) <= 4))) return [];
-    if (monthOf(date) !== monthOf(today) || date <= account.get(last.from_id).balance_date) return [];
+    if (monthOf(date) < monthOf(today)) return [];
     return [{ from_id: last.from_id, to_id: last.to_id, amount_cents: last.amount_cents, date }];
   }).sort((a, b) => a.date.localeCompare(b.date) || b.amount_cents - a.amount_cents);
+}
+
+/** Welke daarvan deze maand nog komen. Valt de dag vóór het ingevulde saldo, dan zit hij daar al in. */
+export function comingMoves(transfers, accounts, today) {
+  const filled = new Map(accounts.map(a => [a.id, a.balance_date]));
+  return fixedMoves(transfers, accounts, today).filter(m => monthOf(m.date) === monthOf(today) && m.date > filled.get(m.from_id));
+}
+
+/**
+ * De dag waarop er het minst op de betaalrekeningen staat voordat er weer geld binnenkomt: { date, balance, next }.
+ * `events` is wat er nog komt, [{ date, cents }] met uitgaven onder nul. Null als er geen inkomen of geen uitgave vóór dat inkomen meer komt.
+ */
+export function lowPoint(balance, events) {
+  const next = events.filter(e => e.cents > 0).map(e => e.date).sort()[0];
+  const before = events.filter(e => e.cents < 0 && e.date < next);
+  if (!next || !before.length) return null;
+  return { date: before.map(e => e.date).sort().at(-1), balance: balance + before.reduce((n, e) => n + e.cents, 0), next };
 }
 
 /**

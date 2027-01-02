@@ -24,7 +24,8 @@ function readCents(text) {
 
 const euro = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' });
 const euroRound = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
-export const formatAmount = cents => euro.format(cents / 100);
+/** € 1.234,56; onder nul staat de min voorop, net als in de rest van de app. */
+export const formatAmount = cents => `${cents < 0 ? '− ' : ''}${euro.format(Math.abs(cents) / 100)}`;
 export const formatRound = cents => euroRound.format(cents / 100);
 export const amountInput = cents => (cents == null ? '' : (cents / 100).toFixed(2).replace('.', ','));
 
