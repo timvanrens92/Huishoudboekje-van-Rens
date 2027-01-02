@@ -35,12 +35,14 @@ test('RegioBank en ASN', () => {
     regio(11, '01-12-2026', '-12.34', '', '', 'SUPER 1521       >UTRECHT 1.12.2026 12:34, pas 1'),
     regio(12, '02-12-2026', '50.00', 'jansen, p', 'NL33INGB0001234567', 'cadeau\r\nvan oma, bedankt'),
     regio(13, '03-12-2026', '-5.00', "'t Hoekje", '', ''),
+    regio(14, '04-12-2026', '-1.00', '', '', 'WINKEL MET LANGE NAAM>UTRECHT 4.12.2026 12U34'),
   ];
   for (const text of [file(...lines), file('Datum,Je rekening,Van / naar', ...lines)]) {
     const { rows, bad } = readBankFile(text);
     assert.equal(bad, 0);
     assert.deepEqual(rows.map(r => [r.date, r.kind, r.amount_cents, r.description]), [
       ['2026-12-01', 'uitgave', 1234, 'SUPER 1521'], ['2026-12-02', 'inkomst', 5000, 'jansen, p'], ['2026-12-03', 'uitgave', 500, "'t Hoekje"],
+      ['2026-12-04', 'uitgave', 100, 'WINKEL MET LANGE NAAM'],
     ]);
   }
   const semicolons = `"01-12-2026";"${REGIO}";"";"Winkel";"";"";"";"EUR";"100,00";"EUR";"-1,50";"01-12-2026";"01-12-2026";"1";"BEA";"9";"";"'tekst'";"1"`;

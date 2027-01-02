@@ -2,7 +2,7 @@
 
 Een gedeeld huishoudboekje voor twee, op de telefoon en de computer.
 
-- **Overzicht**: wat er deze maand in en uit ging, wat er over is na de vaste lasten die nog komen, van wie de inkomsten kwamen, en de laatste zes maanden. Staat iets dat de app vooruit boekte dubbel, of kwam het niet bij je bank binnen, dan meldt de app dat hier.
+- **Overzicht**: wat er nu op je betaalrekeningen staat (het saldo dat je invulde, plus en min wat daarna geboekt is), als optelsom wat er na de inkomsten, vaste lasten en vaste overboekingen naar potjes tot het eind van de maand over is, een waarschuwing als het vóór het volgende inkomen krap wordt, wat er deze maand in en uit ging, van wie de inkomsten kwamen, en de laatste zes maanden. Staat iets dat de app vooruit boekte dubbel, of kwam het niet bij je bank binnen, dan meldt de app dat hier. Ontbreekt er nog een bankbestand van een maand, dan staat dat er ook bij en telt die maand niet mee in gemiddelden.
 - **Jaaroverzicht** (bij Overzicht): per categorie en per winkel wat je dit jaar uitgaf, naast dezelfde maanden van vorig jaar als die er zijn. Is een categorie in een maand duidelijk hoger dan normaal, dan staat dat bij die maand.
 - **Boekingen**: uitgaven en inkomsten toevoegen, zoeken en filteren op categorie of persoon, in één maand of in alle maanden.
 - **Rekeningen en potjes**: wat er op elke rekening en in elk potje staat. De saldo's vul je zelf in, in één scherm; die van potjes en spaarrekeningen lopen daarna mee met je overboekingen. Per potje zie je wat erin en eruit ging en wat er daarna waarschijnlijk van betaald is.
@@ -10,7 +10,7 @@ Een gedeeld huishoudboekje voor twee, op de telefoon en de computer.
 - **Voorspelling**: wat er deze en de komende vijf maanden naar verwachting in en uit gaat, op basis van je vaste posten en het gemiddelde van de afgelopen maanden. Daar staat ook of wat je naar potjes wegzet past bij wat er binnenkomt.
 - **Verloop van potjes en sparen** (bij Voorspelling): hoe elke spaarrekening en elk potje zich naar verwachting ontwikkelt, per maand, kwartaal of jaar, met rente. De app schat het bedrag per maand uit je overboekingen; je kunt het ook zelf invullen, en eenmalige bedragen aanvinken zodat ze niet meetellen. De rente vul je per spaarrekening in, met schijven als je bank die heeft.
 - **Vast**: huur, abonnementen en salaris worden op hun datum vanzelf geboekt (per week, 4 weken, maand, kwartaal, half jaar of jaar). De app herkent ze zelf in je boekingen en stelt ze voor; jij kiest wat erbij komt. Is een bedrag het afgelopen jaar gestegen of gedaald, dan staat dat erbij. Bij **Kosten per jaar** zie je wat al je vaste lasten per jaar kosten, en wat je per maand opzij zet voor kosten die niet elke maand komen.
-- **Categorieën**: toevoegen, hernoemen en verwijderen.
+- **Categorieën** (in het menu rechtsboven): toevoegen, hernoemen en verwijderen.
 - **Importeren van je bank**: lees CSV-bestanden van Rabobank en RegioBank (nu ASN Bank) of PDF-afschriften van Rabobank in via het menu.
 - Jullie zien elkaars wijzigingen live, en je kunt alles downloaden voor Excel.
 

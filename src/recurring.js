@@ -177,8 +177,9 @@ export function paidEarly(added, recurring) {
 /**
  * Controleert wat de app vooruit boekte tegen wat de bank gaf. `doubles`: de bankregel staat er ook los in, [{ booked, bank }].
  * `unseen`: er is al ruim over die datum heen geïmporteerd, maar de betaling kwam niet. `ignored` zijn id's die je hebt goedgekeurd.
+ * In maanden uit `incomplete` ontbreekt nog een bankbestand, dus daar is niets als niet gezien te melden.
  */
-export function checkBooked(transactions, ignored = new Set()) {
+export function checkBooked(transactions, ignored = new Set(), incomplete = new Set()) {
   const bankRows = transactions.filter(t => t.import_key);
   const until = bankRows.reduce((d, t) => (t.date > d ? t.date : d), '');
   const open = new Set(bankRows.filter(t => !t.recurring_id));
@@ -187,6 +188,8 @@ export function checkBooked(transactions, ignored = new Set()) {
     const off = t => Math.abs(t.amount_cents - booked.amount_cents);
     const bank = [...open].filter(t => sameExpected(booked, t)).sort((a, b) => off(a) - off(b))[0];
     if (bank) { open.delete(bank); doubles.push({ booked, bank }); }
+    // In zo'n maand kan de betaling in het bestand staan dat nog ontbreekt.
+    else if (incomplete.has(booked.date.slice(0, 7))) continue;
     // Gaf hetzelfde bedrijf rond die dag een heel ander bedrag, zoals een jaarafrekening, dan hoeven we niet te wachten.
     else if (days(booked.date, until) > 10 || (booked.date <= until && bankRows.some(t => !t.recurring_id && t.kind === booked.kind
       && payee(t.description) === payee(booked.description) && Math.abs(days(t.date, booked.date)) <= 5))) unseen.push(booked);

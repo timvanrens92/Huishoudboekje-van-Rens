@@ -4,12 +4,13 @@ import './style.css';
 import { createClient } from '@supabase/supabase-js';
 import {
   payee, parseAmount, parseBalance, parseIban, formatAmount, formatRound, amountInput, isoDate, monthOf, shiftMonth,
-  occurrencesBetween, perMonth, totals, byCategory, forecast, accountBalance, freeBalance, toCsv,
+  occurrencesBetween, perMonth, totals, byCategory, forecast, onlyComplete, accountBalance, freeBalance, toCsv,
 } from './lib.js';
 import { prepareTransfers, historyOf, paidAfter, currentBalance, newBalance, movesSince, sameDayMoves } from './transfers.js';
 import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports, importDue, suggestedCategories } from './import.js';
 import { potForecast, byPeriod, parseRate } from './pots.js';
-import { unusual, byShop, yearOverview, monthlyFit, goalDate, perYear, spreadCosts } from './insights.js';
+import { unusual, byShop, yearOverview, monthlyFit, payingBalance, comingMoves, fixedMoves, lowPoint, goalDate, perYear, spreadCosts } from './insights.js';
+import { missingFiles } from './checks.js';
 import { findRecurring, priceChanges, newAmounts, checkBooked, paidEarly } from './recurring.js';
 import { pdfPages, readRaboPdf } from './rabopdf.js';
 
@@ -162,7 +163,8 @@ const inMonth = m => S.transactions.filter(t => monthOf(t.date) === m);
 const monthLabel = (m, opt = { month: 'long', year: 'numeric' }) =>
   new Date(m + '-15T12:00:00').toLocaleDateString('nl-NL', opt);
 const dayLabel = d => new Date(d + 'T12:00:00').toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' });
-const shortDate = d => new Date(d + 'T12:00:00').toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' });
+/** "3 dec", met het jaar erbij als het meer dan een half jaar weg is. */
+const shortDate = d => new Date(d + 'T12:00:00').toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', ...(Math.abs(Date.parse(d) - Date.parse(today())) > 180 * 864e5 && { year: 'numeric' }) });
 const PERIODS = [
   ['1-week', 'Elke week'], ['4-week', 'Elke 4 weken'], ['1-month', 'Elke maand'],
   ['3-month', 'Elk kwartaal'], ['6-month', 'Elk half jaar'], ['12-month', 'Elk jaar'],
@@ -201,9 +203,11 @@ function transferItem(t, id) {
     : into ? `Van ${accountName(t.from_id)}${t.to_id === id ? '' : ` naar ${accountName(t.to_id)}`}`
       : `Naar ${accountName(t.to_id)}${t.from_id === id ? '' : ` uit ${accountName(t.from_id)}`}`;
   const isPot = S.accounts.find(a => a.id === t.from_id)?.kind === 'potje';
+  // Het eigen rekeningnummer en "naar: potje" zeggen niets nieuws.
+  const text = [t.from_id, t.to_id].reduce((s, a) => s.replace(new RegExp(`(van|naar): ${accountName(a).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'), ''), t.description.replace(/\b[A-Z]{2}\d{2}[A-Z]{4}\d{10}-?/, '')).trim();
   const paid = isPot && paidAfter(t, S.transactions);
   return `<button class="item" data-act="edit-transfer" data-id="${t.id}"><span><strong>${esc(title)}</strong>
-    <span class="muted">${shortDate(t.date)}${t.description ? `, ${esc(t.description)}` : ''}${t.one_off ? ', eenmalig' : ''}</span>
+    <span class="muted">${shortDate(t.date)}${text ? `, ${esc(text)}` : ''}${t.one_off ? ', eenmalig' : ''}</span>
     ${paid ? `<span class="muted paid">Daarna waarschijnlijk betaald: ${esc(paid.description || categoryName(paid.category_id))}, ${shortDate(paid.date)}</span>` : ''}</span>
     ${into === out ? `<span class="num">${amount}</span>` : into ? `<span class="num plus">+ ${amount}</span>` : `<span class="num">− ${amount}</span>`}</button>`;
 }
@@ -241,7 +245,6 @@ function render() {
   $('monthTitle').textContent = title || (yearly ? S.month.slice(0, 4) : monthLabel(S.month));
   document.querySelectorAll('[data-act=month]').forEach((b, i) => b.setAttribute('aria-label', `${['Vorig', 'Volgend'][i]}${yearly ? ' jaar' : 'e maand'}`));
   document.querySelector('.month').classList.toggle('plain', !!title);
-  document.querySelector('.fab').hidden = !!title && !everywhere;
   for (const b of document.querySelectorAll('nav button')) {
     b.toggleAttribute('aria-current', b.dataset.tab === S.tab);
   }
@@ -257,15 +260,22 @@ function render() {
   }
 }
 
-const spentRow = (c, spent) => `<button class="meter" data-act="show-category" data-id="${c.id}"><span class="row"><span>${esc(c.name)}</span><span class="num">${formatAmount(spent)}</span></span></button>`;
+const spentRow = (c, spent, max) => `<button class="meter" data-act="show-category" data-id="${c.id}"><span class="row"><span>${esc(c.name)}</span><span class="num">${formatAmount(spent)}</span></span>
+  <span class="track"><i data-width="${(spent / max * 100).toFixed(1)}"></i></span></button>`;
+/** De eerste `count` regels, met de rest achter "Nog 12 bekijken". */
+const firstFew = (rows, count, wrap = x => x) => wrap(rows.slice(0, count).join(''))
+  + (rows.length > count ? `<details><summary>Nog ${rows.length - count} bekijken</summary>${wrap(rows.slice(count).join(''))}</details>` : '');
 
 /** Staven voor inkomsten en uitgaven; `data` is een lijst van { m, inkomst, uitgave, over }. */
-function chart(title, data, selected, act) {
+function chart(title, all, selected, act) {
+  // Maanden van vóór de eerste boeking zijn geen maanden zonder uitgaven.
+  const from = all.findIndex(d => d.inkomst || d.uitgave);
+  const data = all.slice(Math.max(0, from));
   const max = Math.max(...data.flatMap(d => [d.inkomst, d.uitgave]));
   if (!max) return '';
   const power = 10 ** Math.floor(Math.log10(max));
-  const top = [1, 2, 3, 4, 5, 6, 8, 10].map(n => n * power).find(n => n >= max);
-  const W = 400, H = 210, L = 54, B = 180, T = 14, band = (W - L) / data.length, bw = Math.min(17, band / 2 - 3);
+  const top = [1, 1.2, 1.6, 2, 3, 4, 5, 6, 8, 10].map(n => n * power).find(n => n >= max);
+  const W = 400, H = 210, L = 66, B = 180, T = 14, band = (W - L) / data.length, bw = Math.min(17, band / 2 - 3);
   const y = v => B - (v / top) * (B - T);
   const bar = (x, v, cls) => {
     const h = B - y(v), r = Math.min(4, h);
@@ -309,8 +319,8 @@ function lineChart(points, selected, unit) {
   const max = Math.max(...points.map(p => p.balance));
   if (max <= 0) return '';
   const power = 10 ** Math.floor(Math.log10(max));
-  const top = [1, 2, 3, 4, 5, 6, 8, 10].map(n => n * power).find(n => n >= max);
-  const W = 400, H = 210, L = 60, B = 180, T = 14, band = (W - L) / points.length;
+  const top = [1, 1.2, 1.6, 2, 3, 4, 5, 6, 8, 10].map(n => n * power).find(n => n >= max);
+  const W = 400, H = 210, L = 66, B = 180, T = 14, band = (W - L) / points.length;
   const x = i => L + band * (i + 0.5), y = v => B - (Math.max(0, v) / top) * (B - T);
   const line = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p.balance).toFixed(1)}`).join('');
   const short = p => ({ maand: () => monthLabel(p.month, { month: 'short' }), kwartaal: () => `K${Number(p.key.split('-')[1]) + 1}`, jaar: () => `'${p.key.slice(2, 4)}` })[unit]();
@@ -342,14 +352,16 @@ function potsAhead() {
   const points = byPeriod(x.months, S.potUnit, count);
   const at = points.find(p => p.key === S.potAt) ?? points.at(-1);
   const shown = x.months.slice(0, x.months.findIndex(m => m.month === points.at(-1).month) + 1);
-  const empty = x.balance > 0 && shown.find(m => m.balance <= 0);
+  const dry = item => item.balance > 0 && item.months.slice(0, shown.length).find(m => m.balance <= 0);
+  const empty = dry(x);
   const seen = basis.length === 1 ? monthLabel(basis[0]) : `${basis.length} maanden (${monthLabel(basis[0] ?? monthOf(today()))} t/m ${monthLabel(basis.at(-1) ?? monthOf(today()))})`;
   const group = !!id && potsOf(id).length > 0;
   const own = x.a?.monthly_cents != null;
   const moves = id && !group && !own ? countedMoves(id, basis) : [];
   const once = moves.filter(t => t.one_off).length;
-  const why = !id ? 'De som van al je spaarrekeningen en potjes.'
-    : group ? 'De som van de potjes in deze rekening.'
+  const dryText = ' Raakt een potje leeg, dan gaat wat er daarna nog uit zou gaan van dit totaal af.';
+  const why = !id ? `De som van al je spaarrekeningen en potjes.${dryText}`
+    : group ? `De som van de potjes in deze rekening.${dryText}`
       : own ? `Je hebt zelf ingevuld: ${change(x.net)} per maand.`
         : x.into || x.out ? `Geschat op ${change(x.net)} per maand: gemiddeld ${formatAmount(x.into)} erin en ${formatAmount(x.out)} eruit in ${seen}.${once ? ` Zonder ${once === 1 ? '1 eenmalige overboeking' : `${once} eenmalige overboekingen`}.` : ''}`
           : once ? 'Alle overboekingen van en naar deze plek zijn als eenmalig aangevinkt, dus de app rekent met € 0,00 per maand.'
@@ -358,13 +370,13 @@ function potsAhead() {
   const row = ([k, item], cls = '') => {
     const end = item.months.find(m => m.month === at.month).balance;
     return `<button class="item${cls}" data-act="pick-pot" data-value="${k}"${k === id ? ' aria-current="true"' : ''}><span><strong>${esc(k ? item.a.name : 'Alles samen')}</strong>
-      <span class="muted">nu ${formatAmount(item.balance)}<br>${change(item.net)} per maand</span></span>${money(end)}</button>`;
+      <span class="muted">nu ${formatAmount(item.known)}<br>${change(item.net)} per maand</span>${dry(item) ? `<span class="change over-text">Zo leeg in ${monthLabel(dry(item).month)}</span>` : ''}</span>${money(end)}</button>`;
   };
   const get = a => [a.id, items.get(a.id)];
   const until = S.potUnit === 'maand' ? monthLabel(at.month) : periodLabel(at, S.potUnit);
   return `<section id="potTop">
       <div class="hero"><span class="muted">${esc(name)}, eind ${until}</span><b>${formatAmount(at.balance)}</b></div>
-      <div class="flow"><span>Nu<b class="num">${formatAmount(x.balance)}</b></span><span>Per maand<b class="num">${change(x.net)}</b></span>
+      <div class="flow"><span>Nu<b class="num">${formatAmount(x.known)}</b></span><span>Per maand<b class="num">${change(x.net)}</b></span>
         <span>Rente tot dan<b class="num">${formatAmount(points.slice(0, points.indexOf(at) + 1).reduce((n, p) => n + p.interest, 0))}</b></span></div>
       ${segButtons('pot-unit', 'Per', UNITS, S.potUnit)}
       ${lineChart(points, at.key, S.potUnit)}
@@ -451,7 +463,7 @@ function aheadForm(a) {
 }
 
 function moneyAhead() {
-  const { basis, months } = forecast(S.transactions, S.recurring, today());
+  const { basis, months } = forecast(S.transactions, S.recurring, today(), 6, incomplete());
   if (!months.some(m => m.rows.length)) {
     return `<section><p class="empty">Er is nog niets om mee te rekenen. Voeg je vaste posten toe of importeer je bankafschriften, dan zie je hier wat je de komende maanden kunt verwachten.</p>
       <button class="btn" data-act="new-rec">Vaste post toevoegen</button>
@@ -462,6 +474,7 @@ function moneyAhead() {
   const why = basis.length
     ? `Je vaste posten, plus wat je verder gemiddeld uitgaf en ontving in ${basis.length === 1 ? monthLabel(basis[0]) : `${basis.length} maanden (${short(basis[0])} t/m ${short(basis.at(-1))})`}.`
     : 'Dit zijn alleen je vaste posten en wat al geboekt is. Zodra er een hele maand aan andere boekingen in staat, tellen die ook mee.';
+  const aside = sumCents(fixedMoves(S.transfers, S.accounts, today()));
   const block = (kind, title) => {
     const list = x.rows.filter(r => r.kind === kind).sort((a, b) => b.amount_cents - a.amount_cents);
     return list.length ? `<section><div class="head"><h2>${title}</h2><span class="muted num">${formatAmount(x[kind])}</span></div>
@@ -472,7 +485,10 @@ function moneyAhead() {
       <div class="hero"><span class="muted">Verwacht ${x.over < 0 ? 'tekort' : 'over'} in ${monthLabel(x.month)}</span><b>${formatAmount(Math.abs(x.over))}</b></div>
       <div class="flow"><span><span class="key k-in">Inkomsten</span><b class="num">${formatAmount(x.inkomst)}</b></span>
         <span><span class="key k-out">Uitgaven</span><b class="num">${formatAmount(x.uitgave)}</b></span></div>
-      <p class="expect">${why}</p>
+      ${aside ? `<div class="list"><div class="item"><span><strong>Vast naar potjes en sparen</strong><span class="muted">je vaste overboekingen per maand</span></span><span class="num">− ${formatAmount(aside)}</span></div>
+        <div class="item total"><span><strong>Blijft op je betaalrekeningen</strong><span class="muted">als je niets uit potjes haalt</span></span>${money(x.over - aside)}</div></div>` : ''}
+      <p class="muted">${why}</p>
+      ${missingNotice([...incomplete()].filter(m => m < monthOf(today()) && m >= shiftMonth(monthOf(today()), -6)))}
     </section>
     ${chart('Komende maanden', months.map(m => ({ m: m.month, ...m })), x.month, 'go-ahead')}
     <p class="muted">Tik op een maand om te zien waar het bedrag uit bestaat.</p>
@@ -480,35 +496,99 @@ function moneyAhead() {
 }
 
 /* ---------- overzicht per maand en jaar ---------- */
+const missing = () => missingFiles(S.transfers, S.accounts, today());
+const incomplete = () => new Set(missing().keys());
+/** Zegt welke bankbestanden er in deze maanden ontbreken, want dan kloppen de totalen niet. */
+function missingNotice(months) {
+  const all = missing();
+  const list = months.sort().flatMap(m => (all.get(m) ?? []).map(a => `${esc(a.name)}${a.bank ? ` (${esc(a.bank)})` : ''} van ${monthLabel(m)}`));
+  return list.length ? `<div class="expect remind"><p><b>Nog niet compleet.</b> Het bankbestand van deze rekening is niet ingelezen, dus daarvan ontbreken inkomsten en uitgaven: ${list.join(', ')}. In gemiddelden telt die maand niet mee.</p>
+    <div class="row"><button class="link" data-act="import">Importeren</button></div></div>` : '';
+}
+
 function monthView() {
   const list = inMonth(S.month);
   const t = totals(list);
   const spent = byCategory(list);
   const now = monthOf(today());
-  let expect = '';
-  if (S.month === now) {
-    const coming = S.recurring.flatMap(r => occurrencesBetween(r, today(), `${S.month}-31`).map(() => r));
-    const c = totals(coming);
-    if (coming.length) {
-      expect = `<p class="expect">Er komt deze maand nog ${formatAmount(c.uitgave)} aan vaste lasten${c.inkomst ? ` en ${formatAmount(c.inkomst)} aan inkomsten` : ''}. Daarna is er <b class="num">${formatAmount(t.over + c.over)}</b> over.</p>`;
-    }
-  }
+  // Deze maand telt wat er op de betaalrekeningen staat: geld voor de vaste lasten kwam vaak vorige maand al binnen.
+  const pay = S.month === now ? payingNow() : null;
   const data = Array.from({ length: 6 }, (_, i) => shiftMonth(S.month, i - 5)).map(m => ({ m, ...totals(inMonth(m)) }));
   const rows = S.categories
     .filter(c => c.kind === 'uitgave' && spent.get(c.id))
     .sort((a, b) => spent.get(b.id) - spent.get(a.id) || byName(a, b));
-  return `<section>
-      <div class="hero"><span class="muted">${S.month < now ? 'Overgehouden' : 'Nu over'}</span><b>${formatAmount(t.over)}</b></div>
-      <div class="flow"><span><span class="key k-in">Inkomsten</span><b class="num">${formatAmount(t.inkomst)}</b></span>
-        <span><span class="key k-out">Uitgaven</span><b class="num">${formatAmount(t.uitgave)}</b></span></div>
-      ${expect}
-      ${S.month === now ? importReminder() : ''}
-    </section>
-    ${checkBlock()}${unusualBlock()}
-    <section><div class="head"><h2>Waar het heen ging</h2><button class="link" data-act="tab" data-tab="categorieen">Aanpassen</button></div>
-      ${rows.length ? `<div>${rows.map(c => spentRow(c, spent.get(c.id))).join('')}</div>`
-        : '<p class="empty">Nog geen uitgaven deze maand. Voeg er een toe met de plusknop.</p>'}
+  const flow = `<div class="flow"><span><span class="key k-in">Inkomsten</span><b class="num">${formatAmount(t.inkomst)}</b></span>
+        <span><span class="key k-out">Uitgaven</span><b class="num">${formatAmount(t.uitgave)}</b></span></div>`;
+  const top = pay ? `<section><div class="hero"><span class="muted">Nu op je betaalrekeningen</span><b>${formatAmount(pay.balance)}</b></div>
+      <details><summary>Hoe komt de app hierbij?</summary>${payingText(pay)}</details></section>`
+    : `<section><div class="hero"><span class="muted">${S.month < now ? 'Overgehouden' : 'Nu over'}</span><b>${formatAmount(t.over)}</b></div>${flow}
+      ${S.month === now ? '' : missingNotice([S.month])}</section>`;
+  const max = Math.max(...spent.values());
+  return `${top}${S.month === now ? planBlock(pay, t, list) : ''}${S.month === now && importReminder() ? `<section>${importReminder()}</section>` : ''}
+    ${checkBlock()}${pay ? `<section><h2>${monthLabel(now, { month: 'long' }).replace(/^./, c => c.toUpperCase())} tot nu toe</h2>${flow}</section>` : ''}${unusualBlock()}
+    <section><div class="head"><h2>Waar het heen ging</h2><button class="link" data-act="tab" data-tab="categorieen">Categorieën</button></div>
+      ${rows.length ? `<div>${firstFew(rows.map(c => spentRow(c, spent.get(c.id), max)), 7)}</div>`
+        : '<p class="empty">Nog geen uitgaven deze maand.</p>'}
     </section>${incomeBlock(list)}${chart('Laatste zes maanden', data, S.month, 'go-month')}`;
+}
+
+const payingNow = () => payingBalance(S.transactions, S.transfers, S.accounts, today());
+/** Wat er deze maand nog komt: vaste posten met hun datum en vaste overboekingen naar potjes. */
+function comingNow() {
+  const dated = S.recurring.flatMap(r => occurrencesBetween(r, today(), `${monthOf(today())}-31`).map(date => ({ ...r, date }))).sort((a, b) => a.date.localeCompare(b.date));
+  return { out: dated.filter(r => r.kind === 'uitgave'), in: dated.filter(r => r.kind === 'inkomst'), moves: comingMoves(S.transfers, S.accounts, today()) };
+}
+const sumCents = list => list.reduce((n, x) => n + x.amount_cents, 0);
+
+/** De rest van deze maand als optelsom, zodat te zien is hoe de app aan het bedrag onderaan komt. */
+function planBlock(pay, t, list) {
+  const c = comingNow();
+  const later = list.filter(x => x.date > today()); // zelf vooruit ingevoerd
+  const extra = totals(later).over;
+  const moves = pay ? c.moves : [];
+  if (!c.out.length && !c.in.length && !moves.length && !later.length) return '';
+  const left = (pay ? pay.balance + extra : t.over) + sumCents(c.in) - sumCents(c.out) - sumCents(moves);
+  const row = (name, cents, what, n, one, many) => (n ? `<button class="item" data-act="show-coming" data-id="${what}"><span><strong>${name}</strong>
+    <span class="muted">${n === 1 ? `1 ${one}` : `${n} ${many}`}</span></span><span class="num${cents > 0 ? ' plus' : ''}">${change(cents)}</span></button>` : '');
+  const end = monthLabel(monthOf(today()), { month: 'long' });
+  const low = pay && lowPoint(pay.balance, [...[...c.out, ...moves].map(x => ({ date: x.date, cents: -x.amount_cents })), ...c.in.map(x => ({ date: x.date, cents: x.amount_cents })),
+    ...later.map(x => ({ date: x.date, cents: x.kind === 'inkomst' ? x.amount_cents : -x.amount_cents }))]);
+  const worst = low && low.balance + Math.min(0, pay.unsure);
+  const lowText = low && worst < 30000 ? `<p class="expect alert"><b>Tot ${shortDate(low.next)} is het krap.</b> Dan pas komt er weer inkomen binnen. Na de vaste lasten ${low.balance < 0
+    ? `kom je op ${shortDate(low.date)} ongeveer <b class="num">${formatAmount(-low.balance)}</b> tekort.` : `is er op ${shortDate(low.date)} nog ongeveer <b class="num">${formatAmount(low.balance)}</b>.`}${low.balance >= 0 && worst < 0
+    ? ` Zat wat op ${shortDate(pay.since)} is geboekt nog niet in je saldo, dan kom je ${formatAmount(-worst)} tekort.` : ''}</p>` : '';
+  // Gemiddelde van de losse uitgaven; volgende maand is er nog niets geboekt, dus dat is het zuivere gemiddelde.
+  const { basis, months } = forecast(S.transactions, S.recurring, today(), 2, incomplete());
+  const loose = months[1].rows.reduce((n, r) => (r.kind === 'uitgave' ? n + r.loose : n), 0);
+  const back = pay && loose ? monthlyFit(S.transactions, S.transfers, S.accounts, today(), incomplete())?.back : 0;
+  return `<section><h2>Tot eind ${end}</h2>${lowText}
+    <div class="list"><div class="item"><span><strong>${pay ? 'Nu op je betaalrekeningen' : 'Nu over'}</strong></span><span class="num">${formatAmount(pay ? pay.balance : t.over)}</span></div>
+      ${row('Inkomsten', sumCents(c.in), 'in', c.in.length, 'bedrag', 'bedragen')}
+      ${row('Vaste lasten', -sumCents(c.out), 'out', c.out.length, 'betaling', 'betalingen')}
+      ${row('Naar je potjes en sparen', -sumCents(moves), 'moves', moves.length, 'overboeking', 'overboekingen')}
+      ${pay && later.length ? `<div class="item"><span><strong>Zelf vooruit ingevoerd</strong></span><span class="num">${change(extra)}</span></div>` : ''}
+      <div class="item total"><span><strong>Over voor losse uitgaven</strong><span class="muted">boodschappen, tanken, uitjes</span></span>${money(left)}</div></div>
+    ${loose && basis.length ? `<p class="muted">Losse uitgaven waren de afgelopen ${basis.length === 1 ? 'maand' : `${basis.length} maanden`} gemiddeld <span class="num">${formatAmount(loose)}</span> per maand.${back > 0 ? ` Je haalde toen per maand ook <span class="num">${formatAmount(back)}</span> uit potjes.` : ''}</p>` : ''}</section>`;
+}
+
+/** Waar een regel uit de optelsom uit bestaat. */
+function comingDialog(what) {
+  const c = comingNow();
+  const [title, text] = { in: ['Inkomsten die nog komen', 'Je vaste inkomsten met het laatst bekende bedrag.'], out: ['Vaste lasten die nog komen', 'Je vaste posten die deze maand nog worden afgeschreven.'],
+    moves: ['Overboekingen naar potjes', 'Deze gingen de laatste twee maanden met hetzelfde bedrag naar een potje of spaarrekening, automatisch of met de hand. De app verwacht ze deze maand weer.'] }[what];
+  const row = m => `<div class="item"><span><strong>${esc(what === 'moves' ? accountName(m.to_id) : m.description || categoryName(m.category_id))}</strong><span class="muted">${shortDate(m.date)}${what === 'moves' ? `, van ${esc(accountName(m.from_id))}` : ''}</span></span><span class="num">${formatAmount(m.amount_cents)}</span></div>`;
+  openDialog(title, `<div class="stack"><p class="muted">${text}</p><div class="list">${c[what].map(row).join('')}<div class="item total"><strong>Samen</strong><span class="num">${formatAmount(sumCents(c[what]))}</span></div></div></div>`);
+  dialog.scrollTop = 0;
+}
+
+/** Waar het bedrag op de betaalrekeningen vandaan komt en wat er onzeker aan is. */
+function payingText({ balance: sum, filled, moved, since, unsure, mixed }) {
+  const day = shortDate(since);
+  const line = (name, cents) => `<div class="item"><span>${name}</span><span class="num">${cents}</span></div>`;
+  return `<div class="list">${line(`Ingevuld op ${day}`, formatAmount(filled))}${line('Geboekt sinds die dag', change(moved))}<div class="item total"><strong>Nu ongeveer</strong><span class="num">${formatAmount(sum)}</span></div></div>
+    ${unsure ? `<p class="muted">Op ${day} zelf is er ook ${formatAmount(Math.abs(unsure))} ${unsure < 0 ? 'af' : 'bij'} geboekt. Dat telt niet mee, want het kan al in je saldo zitten.</p>` : ''}
+    ${mixed ? '<p class="muted">Niet elk saldo is op dezelfde dag ingevuld, dus dit is een schatting.</p>' : ''}
+    <button class="link" data-act="tab" data-tab="rekeningen">Naar Saldo</button>`;
 }
 
 /** Van wie de inkomsten komen, hoogste eerst; samen precies het bedrag bovenaan. */
@@ -524,11 +604,11 @@ function incomeBlock(list) {
   const row = l => `<button class="item" data-act="show-payer" data-id="${l[0].id}"><span><strong>${esc(l[0].description || categoryName(l[0].category_id))}</strong>
     <span class="muted">${[...new Set(l.map(t => esc(categoryName(t.category_id))))].join(', ')}, ${l.length === 1 ? shortDate(l[0].date) : `${l.length} keer`}${l.some(t => t.recurring_id && !t.import_key) ? '. Vooruit geboekt, nog niet gezien bij je bank' : ''}</span></span>
     <span class="num plus">+ ${formatAmount(sum(l))}</span></button>`;
-  return `<section><div class="head"><h2>Waar het vandaan kwam</h2><span class="muted num">${formatAmount(sum(rows.flat()))}</span></div><div class="list">${rows.map(row).join('')}</div></section>`;
+  return `<section><div class="head"><h2>Waar het vandaan kwam</h2><span class="muted num">${formatAmount(sum(rows.flat()))}</span></div>${firstFew(rows.map(row), 5, x => `<div class="list">${x}</div>`)}</section>`;
 }
 
 const CHECKED = 'vooruit-gecontroleerd';
-const toCheck = () => checkBooked(S.transactions, savedIds(CHECKED));
+const toCheck = () => checkBooked(S.transactions, savedIds(CHECKED), incomplete());
 function checkBlock() {
   const { doubles, unseen } = toCheck();
   const text = [doubles.length && `${doubles.length === 1 ? '1 boeking staat' : `${doubles.length} boekingen staan`} waarschijnlijk dubbel.`,
@@ -572,7 +652,7 @@ function checkDialog() {
 
 /** Wat deze maand duidelijk hoger is dan normaal. */
 function unusualBlock() {
-  const found = unusual(S.transactions, S.month);
+  const found = unusual(S.transactions, S.month, incomplete());
   if (!found?.length) return '';
   return `<section><h2>Hoger dan normaal</h2><div class="list">${found.map(x => `<button class="item" data-act="show-category" data-id="${x.category_id}"><span><strong>${esc(categoryName(x.category_id))}</strong>
     <span class="muted">${x.usual ? `normaal ongeveer ${formatAmount(x.usual)}` : 'normaal niets'}</span></span><span class="num">${formatAmount(x.amount)}</span></button>`).join('')}</div></section>`;
@@ -590,15 +670,20 @@ function yearView() {
   const data = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`).map(m => ({ m, ...totals(inMonth(m)) }));
   const short = m => monthLabel(m, { month: 'long' });
   const months = y.months.length === 1 ? `Alleen ${short(y.months[0])} staat erin.` : `${y.months.length} maanden staan erin, van ${short(y.months[0])} t/m ${short(y.months.at(-1))}.`;
-  const diff = x => (x.before === null ? '' : `, ${x.amount === x.before ? 'gelijk aan vorig jaar' : `${formatAmount(Math.abs(x.amount - x.before))} ${x.amount > x.before ? 'meer' : 'minder'} dan vorig jaar`}`);
+  // Een maand waarvan een bankbestand ontbreekt, trekt het gemiddelde scheef.
+  const full = onlyComplete(y.months, incomplete());
+  const mean = x => Math.round(y.list.reduce((n, t) => (t.kind === x.kind && t.category_id === x.category_id && full.includes(monthOf(t.date)) ? n + t.amount_cents : n), 0) / full.length);
+  const diff = x => (x.before === null ? '' : `${x.amount === x.before ? 'gelijk aan vorig jaar' : `${formatAmount(Math.abs(x.amount - x.before))} ${x.amount > x.before ? 'meer' : 'minder'} dan vorig jaar`}`);
   const block = (title, rows, sum) => (rows.length ? `<section><div class="head"><h2>${title}</h2><span class="muted num">${formatAmount(sum)}</span></div>
-    <div class="list">${rows.map(x => `<button class="item" data-act="show-year-category" data-id="${x.category_id}"><span><strong>${esc(categoryName(x.category_id))}</strong>
-      <span class="muted">gemiddeld ${formatAmount(Math.round(x.amount / y.months.length))} per maand${diff(x)}</span></span><span class="num">${formatAmount(x.amount)}</span></button>`).join('')}</div></section>` : '');
+ 
+    ${firstFew(rows.map(x => `<button class="item" data-act="show-year-category" data-id="${x.category_id}"><span><strong>${esc(categoryName(x.category_id))}</strong>
+      ${mean(x) || diff(x) ? `<span class="muted">${[mean(x) && `gemiddeld ${formatAmount(mean(x))} per maand`, diff(x)].filter(Boolean).join(', ')}</span>` : ''}</span><span class="num">${formatAmount(x.amount)}</span></button>`), 7, l => `<div class="list">${l}</div>`)}</section>` : '');
   return `<section>
-      <div class="hero"><span class="muted">Overgehouden in ${year}</span><b>${formatAmount(y.over)}</b></div>
+      <div class="hero"><span class="muted">${y.over < 0 ? 'Tekort' : 'Overgehouden'} in ${y.months.length < 12 && y.months.length > 1 ? `${short(y.months[0])} t/m ${short(y.months.at(-1))} ` : ''}${year}</span><b>${formatAmount(Math.abs(y.over))}</b></div>
       <div class="flow"><span><span class="key k-in">Inkomsten</span><b class="num">${formatAmount(y.inkomst)}</b></span>
         <span><span class="key k-out">Uitgaven</span><b class="num">${formatAmount(y.uitgave)}</b></span></div>
       <p class="expect">${months}${y.before ? ` In dezelfde maanden van ${year - 1} gaf je ${formatAmount(y.before.uitgave)} uit.` : ''}</p>
+      ${missingNotice([...incomplete()].filter(m => m.startsWith(year)))}
     </section>
     ${block('Uitgaven per categorie', y.uitgaven, y.uitgave)}
     ${shops.length ? `<section><div class="head"><h2>Per winkel of bedrijf</h2>${shops.length > SHOPS ? '<button class="link" data-act="show-shops">Alles bekijken</button>' : ''}</div>
@@ -628,7 +713,7 @@ const categoryDialog = id => monthsDialog(categoryName(id), thisYear().filter(t 
 
 /** Past wat je wegzet bij wat er binnenkomt? */
 function fitBlock() {
-  const f = monthlyFit(S.transactions, S.transfers, S.accounts, today());
+  const f = monthlyFit(S.transactions, S.transfers, S.accounts, today(), incomplete());
   if (!f || (!f.inkomst && !f.uitgave) || !S.accounts.some(a => a.kind === 'spaar')) return '';
   const near = Math.abs(f.left) < 2500;
   const line = (name, cents, note = '') => `<div class="item"><span><strong>${name}</strong>${note ? `<span class="muted">${note}</span>` : ''}</span><span class="num">${change(cents)}</span></div>`;
@@ -653,7 +738,8 @@ function fixedList() {
         const change = priceChanges(r, S.transactions, S.recurring)[0];
         const recent = change && change.date > `${shiftMonth(monthOf(today()), -12)}-01`;
         return `<button class="item" data-act="edit-rec" data-id="${r.id}"><span><strong>${esc(r.description || categoryName(r.category_id))}</strong>
-          <span class="muted">${periodName(r)}, ${next ? `volgende ${shortDate(next)}` : 'gestopt'}</span>${recent ? changeText(kind, change) : ''}</span>${signed(r)}</button>`;
+          <span class="muted">${r.description ? `${esc(categoryName(r.category_id))}, ` : ''}${periodName(r).toLowerCase()}<br>${next ? `Volgende op ${shortDate(next)}` : 'Gestopt'}</span>${!recent ? ''
+            : change.amount_cents === r.amount_cents ? changeText(kind, change) : `<span class="muted">Laatste keer ${formatAmount(change.amount_cents)} op ${shortDate(change.date)}</span>`}</span>${signed(r)}</button>`;
       }).join('')}</div></section>` : '';
   };
   const found = foundRecurring();
@@ -696,7 +782,7 @@ const VIEWS = {
 
   boekingen() {
     const options = (list, current) => list.map(([v, n]) => `<option value="${esc(v)}"${v === current ? ' selected' : ''}>${esc(n)}</option>`).join('');
-    return `<section>${segButtons('everywhere', 'Waar zoeken', [['', monthLabel(S.month, { month: 'long' }).replace(/^./, c => c.toUpperCase())], ['1', 'Alle maanden']], S.everywhere ? '1' : '')}
+    return `<section><button class="btn" data-act="new-tx">Boeking toevoegen</button>${segButtons('everywhere', 'Waar zoeken', [['', monthLabel(S.month, { month: 'long' }).replace(/^./, c => c.toUpperCase())], ['1', 'Alle maanden']], S.everywhere ? '1' : '')}
       <div class="filters">
         <input id="fSearch" type="search" placeholder="Zoek in ${S.everywhere ? 'alle maanden' : monthLabel(S.month, { month: 'long' })}" aria-label="Zoeken" value="${esc(S.search)}">
         <select id="fCategory" aria-label="Categorie">${options([['', 'Alle categorieën'], ...[...S.categories].sort(byName).map(c => [c.id, c.kind === 'inkomst' ? `${c.name} (inkomst)` : c.name])], S.category)}</select>
@@ -710,6 +796,7 @@ const VIEWS = {
         <button class="btn" data-act="new-account">Rekening toevoegen</button></section>`;
     }
     const own = [...accountsOf('betaal'), ...accountsOf('spaar')];
+    const pay = payingNow();
     const row = a => {
       const pots = potsOf(a.id);
       const day = pots.length ? pots.reduce((d, p) => (p.balance_date < d ? p.balance_date : d), '9999') : a.balance_date;
@@ -718,20 +805,21 @@ const VIEWS = {
         ${pots.map(p => `<button class="item pot" data-act="show-account" data-id="${p.id}"><span>${esc(p.name)}${openText(p)}</span>${money(balance(p))}</button>`).join('')}`;
     };
     return `<section>
-        <div class="hero"><span class="muted">Samen op betaal- en spaarrekeningen</span><b>${formatAmount(sumBalance(own))}</b></div>
+        <div class="hero"><span class="muted">Samen op betaal- en spaarrekeningen</span><b>${formatAmount(sumBalance(own) + (pay?.moved ?? 0))}</b></div>
+        <div class="flow">${pay ? `<span>Betalen<b class="num">${formatAmount(pay.balance)}</b></span>` : ''}${accountsOf('spaar').length ? `<span>Sparen<b class="num">${formatAmount(sumBalance(accountsOf('spaar')))}</b></span>` : ''}</div>
         <button class="btn" data-act="balances">Saldo's bijwerken</button>
-        <button class="btn ghost" data-act="new-account">Rekening toevoegen</button>
       </section>
+      ${KINDS.map(([kind, , title]) => {
+        const list = accountsOf(kind);
+        return list.length ? `<section><div class="head"><h2>${title}</h2><span class="muted num">${formatAmount(kind === 'betaal' ? pay.balance : sumBalance(list))}</span></div>
+          <div class="list">${list.map(row).join('')}${kind === 'betaal' && pay?.moved ? `<div class="item"><span>Geboekt na het invullen<span class="muted"><br>niet per rekening bekend</span></span><span class="num">${change(pay.moved)}</span></div>` : ''}</div></section>` : '';
+      }).join('')}
+      <section><p class="muted">Potjes en spaarrekeningen lopen mee met de overboekingen die je importeert of toevoegt. De rente van je bank vul je zelf in bij Saldo's bijwerken, en werk ook je betaalrekeningen daar af en toe bij. Tik op een rekening of potje om te zien wat erin en eruit ging, of om iets aan te passen.</p>
+        <button class="btn ghost" data-act="new-account">Rekening toevoegen</button></section>
       ${goalSources().length ? `<section><h2>Doelen</h2>
         ${S.goals.length ? `<div class="list">${goalsOf().map(goalItem).join('')}</div>${S.accounts.filter(a => goalsOf(a.id).length).map(freeText).join('')}`
           : '<p class="muted">Spaar ergens voor met geld dat al in een potje staat. Je ziet per doel hoeveel er is en wat er in het potje nog vrij is.</p>'}
         <button class="btn ghost" data-act="new-goal">Doel toevoegen</button></section>` : ''}
-      ${KINDS.map(([kind, , title]) => {
-        const list = accountsOf(kind);
-        return list.length ? `<section><div class="head"><h2>${title}</h2><span class="muted num">${formatAmount(sumBalance(list))}</span></div>
-          <div class="list">${list.map(row).join('')}</div></section>` : '';
-      }).join('')}
-      <p class="muted">Potjes en spaarrekeningen lopen mee met de overboekingen die je importeert of toevoegt. Het saldo van betaalrekeningen en de rente van je bank vul je zelf in bij Saldo's bijwerken. Tik op een rekening of potje om te zien wat erin en eruit ging, of om iets aan te passen.</p>
       <section><div class="head"><h2>Laatste overboekingen</h2>${S.transfers.length > 5 ? '<button class="link" data-act="transfers">Alles bekijken</button>' : ''}</div>
         ${S.transfers.length ? `<div class="list">${historyOf(null, S.accounts, S.transfers).slice(0, 5).map(t => transferItem(t)).join('')}</div>`
           : '<p class="muted">Hier komt wat je tussen je eigen rekeningen en potjes overzet. Importeer je bankbestand of voeg een overboeking zelf toe.</p>'}
@@ -1098,7 +1186,7 @@ function transferForm(row, toId = '') {
       <label>Datum <input name="date" type="date" value="${row?.date ?? today()}" required></label>
       <label>Omschrijving (mag leeg) <input name="description" maxlength="200" autocomplete="off" value="${esc(row?.description)}"></label>
       <label class="sure"><input type="checkbox" name="one_off"${row?.one_off ? ' checked' : ''}> Eenmalig, dus niet meetellen in de voorspelling</label>
-      <p class="muted">Een overboeking telt niet als inkomst of uitgave. Het saldo van potjes en spaarrekeningen loopt mee, dat van betaalrekeningen niet.</p>`,
+      <p class="muted">Een overboeking telt niet als inkomst of uitgave. Het saldo van potjes en spaarrekeningen loopt mee.</p>`,
     values(v) {
       const amount_cents = parseAmount(v.amount);
       if (!amount_cents) return BAD_AMOUNT;
@@ -1117,7 +1205,7 @@ function balancesForm() {
     const name = a.bank ? `${a.name} (${a.bank})` : a.name;
     return pots.length ? `<h3>${esc(name)}</h3>${pots.map(p => field(p, p.name)).join('')}` : field(a, name);
   }).join('');
-  openDialog("Saldo's bijwerken", `<form class="balances"><p class="muted">Neem de bedragen over uit de app van je bank. Wat niet veranderd is, laat je staan.</p>${blocks}<button class="btn">Opslaan</button></form>`);
+  openDialog("Saldo's bijwerken", `<form class="balances"><p class="muted">Neem de bedragen over uit de app van je bank. Wat niet veranderd is, laat je staan.${payingNow()?.moved ? ' Vul je betaalrekeningen wel opnieuw in, want daar is sinds de vorige keer op geboekt.' : ''}</p>${blocks}<button class="btn">Opslaan</button></form>`);
   onSubmit(dialog.querySelector('form'), async v => {
     show('dialogMsg', '');
     const bad = rows.find(a => parseBalance(v[`b-${a.id}`]) === null);
@@ -1137,6 +1225,7 @@ function balancesForm() {
 async function menu() {
   openDialog('Menu', `<div class="stack"><p class="muted">Ingelogd als ${esc(memberName(S.user))}</p>
     <button class="btn ghost" data-act="import">Importeren van je bank</button>
+    <button class="btn ghost" data-act="tab" data-tab="categorieen">Categorieën</button>
     <button class="btn ghost" data-act="undo-import">Import ongedaan maken</button>
     <button class="btn ghost" data-act="export">Alles downloaden voor Excel</button>
     <button class="btn ghost" data-act="mfa">Inloggen in twee stappen</button>
@@ -1424,7 +1513,7 @@ async function mfaDialog() {
 
 /* ---------- knoppen ---------- */
 const find = (table, el) => S[table].find(x => x.id === el.dataset.id);
-const goTab = tab => { S.tab = tab; render(); scrollTo(0, 0); };
+const goTab = tab => { S.tab = tab; dialog.close(); render(); scrollTo(0, 0); };
 const ACTIONS = {
   tab: el => goTab(el.dataset.tab),
   month: el => { S.month = shiftMonth(S.month, Number(el.dataset.n) * (S.tab === 'overzicht' && S.span === 'jaar' ? 12 : 1)); render(); },
@@ -1463,6 +1552,7 @@ const ACTIONS = {
   'edit-goal': el => goalForm(find('goals', el)),
   'show-goal': el => goalDialog(find('goals', el)),
   transfers: transfersDialog,
+  'show-coming': el => comingDialog(el.dataset.id),
   'new-pot': el => accountForm({ parent_id: el.dataset.id }),
   balances: balancesForm,
   menu, import: () => importDialog(), 'hide-reminder': hideReminder, 'undo-import': undoDialog, export: exportCsv, password: passwordForm, mfa: mfaDialog, logout,

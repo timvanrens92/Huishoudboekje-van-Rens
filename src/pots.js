@@ -40,6 +40,8 @@ function basisMonths(transfers, now) {
  * Elke maand komt erbij wat je zelf invulde (monthly_cents), of anders het gemiddelde van wat erin en eruit ging.
  * Wat als eenmalig is aangevinkt, telt niet mee in dat gemiddelde.
  * Rente groeit elke dag aan en komt in januari op de rekening.
+ * Een potje stopt bij nul. Wat er dan nog tekort komt, gaat wel van het totaal van de rekening af: dat geld komt ergens anders vandaan.
+ * `known` is het saldo zonder schatting, `balance` is bijgewerkt tot vandaag met wat er gemiddeld bij komt.
  */
 export function potForecast(accounts, transfers, today, count) {
   const now = monthOf(today);
@@ -61,16 +63,17 @@ export function potForecast(accounts, transfers, today, count) {
       const since = a.balance_date;
       const until = known > since ? known : since;
       let balance = currentBalance(a, transfers, until);
+      const exact = balance;
       for (let m = monthOf(until); m <= now; m = shiftMonth(m, 1)) {
         balance = step(balance, net * (restOf(m, until) - (m === now ? restOf(m, today) : 0)));
       }
-      return { a, into, out, net, balance, months: [] };
+      return { a, into, out, net, known: exact, balance, short: 0, shorts: [], months: [] };
     });
-    const total = () => list.reduce((n, p) => n + p.balance, 0);
+    const total = () => Math.max(0, list.reduce((n, p) => n + p.balance - p.short, 0));
     const target = list.find(p => p.a === receiver);
     // Het saldo van eerder dit jaar kennen we niet, dus de rente tot nu toe is gerekend over het saldo van nu.
     const year = yearInterest(total(), account.interest);
-    if (receiver.balance_date.slice(0, 4) < today.slice(0, 4)) target.balance += Math.round(year);
+    if (receiver.balance_date.slice(0, 4) < today.slice(0, 4)) { target.balance += Math.round(year); target.known += Math.round(year); }
     let accrued = year * (Number(now.slice(5)) - restOf(now, today)) / 12;
     const accruedNow = Math.round(accrued);
     for (const p of list) p.start = p.balance;
@@ -84,7 +87,9 @@ export function potForecast(accounts, transfers, today, count) {
         const interest = p === target ? credit : 0;
         const start = p.balance + interest;
         p.balance = step(start, p.net * part);
+        p.short += Math.min(start, p.balance) < 0 ? 0 : p.balance - (start + Math.round(p.net * part));
         p.months.push({ month, flow: p.balance - start, interest, balance: p.balance });
+        p.shorts.push(p.short);
       }
       accrued += yearInterest((before + total()) / 2, account.interest) / 12 * part;
     });
@@ -110,10 +115,11 @@ const step = (balance, change) => Math.max(Math.min(0, balance), balance + Math.
 function addUp(list) {
   const sum = f => list.reduce((n, p) => n + f(p), 0);
   return {
-    balance: sum(p => p.start ?? p.balance), into: sum(p => p.into), out: sum(p => p.out), net: sum(p => p.net),
-    months: list[0].months.map(({ month }, i) => ({
-      month, flow: sum(p => p.months[i].flow), interest: sum(p => p.months[i].interest), balance: sum(p => p.months[i].balance),
-    })),
+    known: sum(p => p.known), balance: sum(p => p.start ?? p.balance), into: sum(p => p.into), out: sum(p => p.out), net: sum(p => p.net),
+    months: list[0].months.map(({ month }, i) => {
+      const short = sum(p => p.shorts?.[i] ?? 0), before = i ? sum(p => p.shorts?.[i - 1] ?? 0) : 0;
+      return { month, flow: sum(p => p.months[i].flow) - (short - before), interest: sum(p => p.months[i].interest), balance: sum(p => p.months[i].balance) - short };
+    }),
   };
 }
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { monthsBefore, unusual, shop, byShop, yearOverview, monthlyFit, goalDate, perYear, spreadCosts } from '../src/insights.js';
+import { monthsBefore, unusual, shop, byShop, yearOverview, monthlyFit, payingBalance, comingMoves, fixedMoves, lowPoint, goalDate, perYear, spreadCosts } from '../src/insights.js';
 
 // Alle bedragen zijn verzonnen.
 const x = (date, amount_cents, category_id = 'a', kind = 'uitgave', description = '') => ({ date, amount_cents, category_id, kind, description });
@@ -62,4 +62,52 @@ test('kosten per jaar en opzij zetten', () => {
   assert.ok(got.rows[0].ready > 11900 && got.rows[1].ready > 900 && got.rows[1].ready < 1000);
   assert.equal(got.rows[2].ready, 0); // begint pas over meer dan een jaar
   assert.equal(got.month, 2200);
+});
+
+test('wat er op de betaalrekeningen staat', () => {
+  const accounts = [{ id: 'b', kind: 'betaal', balance_cents: 200000, balance_date: '2026-05-29' }, { id: 'c', kind: 'betaal', balance_cents: 10000, balance_date: '2026-05-29' },
+    { id: 's', kind: 'spaar', balance_cents: 999, balance_date: '2026-05-29' }, { id: 'p', kind: 'potje', parent_id: 's' }];
+  const t = (from_id, to_id, amount_cents, date) => ({ from_id, to_id, amount_cents, date });
+  const list = [x('2026-05-28', 1), x('2026-05-29', 700), x('2026-05-30', 5000), x('2026-06-02', 150000), x('2026-06-02', 300, 'i', 'inkomst'), x('2026-06-20', 42)];
+  const moves = [t('b', 'p', 100, '2026-05-29'), t('p', 'b', 4000, '2026-05-31'), t('b', 'c', 777, '2026-05-31'), t('c', 's', 1000, '2026-06-01'), t('b', 'p', 9, '2026-06-20')];
+  assert.deepEqual(payingBalance(list, moves, accounts, '2026-06-02'),
+    { balance: 58300, filled: 210000, moved: -151700, since: '2026-05-29', unsure: -800, mixed: false });
+  // c is later ingevuld: boekingen tellen vanaf die dag, overboekingen per rekening vanaf de eigen dag.
+  const later = accounts.map(a => (a.id === 'c' ? { ...a, balance_date: '2026-06-01' } : a));
+  const got = payingBalance(list, moves, later, '2026-06-02');
+  assert.deepEqual([got.moved, got.since, got.mixed], [-149700 + 4000 - 777, '2026-06-01', true]);
+  assert.equal(payingBalance(list, moves, accounts.slice(2), '2026-06-02'), null);
+});
+
+test('vaste overboekingen die nog komen', () => {
+  const day = '2026-05-29';
+  const accounts = [{ id: 'b', kind: 'betaal', balance_date: day }, { id: 'c', kind: 'betaal', balance_date: day }, { id: 's', kind: 'spaar' }, { id: 'p', kind: 'potje', parent_id: 's' }];
+  const t = (from_id, to_id, amount_cents, ...dates) => dates.map(date => ({ from_id, to_id, amount_cents, date }));
+  const list = [
+    ...t('b', 'p', 2500, '2026-04-27', '2026-05-27'), ...t('c', 's', 15000, '2026-04-24', '2026-05-22'),
+    ...t('b', 'p', 999, '2026-05-27'), // pas één keer
+    ...t('b', 'p', 888, '2026-03-27', '2026-04-27'), // gestopt
+    ...t('b', 'p', 777, '2026-04-10', '2026-05-28'), // met de hand, dus niet op een vaste dag
+    ...t('b', 'p', 778, '2026-03-27', '2026-05-27'), // een maand overgeslagen
+    ...t('b', 'c', 666, '2026-04-27', '2026-05-27'), ...t('p', 'b', 555, '2026-04-27', '2026-05-27'), // niet naar sparen
+    ...t('b', 'p', 1, '2026-05-31'),
+  ];
+  const got = (moves, today, own = accounts) => comingMoves(moves, own, today).map(m => [m.to_id, m.amount_cents, m.date]);
+  assert.deepEqual(got(list, '2026-06-02'), [['s', 15000, '2026-06-22'], ['p', 2500, '2026-06-27'], ['p', 777, '2026-06-28']]);
+  // Al gebeurd, of al verwerkt in een later ingevuld saldo.
+  assert.deepEqual(got([...list, ...t('b', 'p', 2500, '2026-06-26')], '2026-06-26'), [['s', 15000, '2026-06-22'], ['p', 777, '2026-06-28']]);
+  assert.deepEqual(got(list, '2026-06-28', accounts.map(a => ({ ...a, balance_date: '2026-06-28' }))), []);
+  assert.deepEqual(got([], '2026-06-02'), []);
+});
+
+test('vaste overboekingen per maand en het laagste punt', () => {
+  const accounts = [{ id: 'b', kind: 'betaal', balance_date: '2026-06-28' }, { id: 's', kind: 'spaar' }];
+  const list = ['2026-04-27', '2026-05-27', '2026-06-27'].map(date => ({ from_id: 'b', to_id: 's', amount_cents: 2500, date }));
+  assert.deepEqual(comingMoves(list, accounts, '2026-06-28'), []); // deze maand al gedaan
+  assert.deepEqual(fixedMoves(list, accounts, '2026-06-28').map(m => [m.amount_cents, m.date]), [[2500, '2026-07-27']]);
+  const e = (date, cents) => ({ date, cents });
+  assert.deepEqual(lowPoint(1000, [e('2026-06-20', 5000), e('2026-06-03', -700), e('2026-06-10', -400), e('2026-06-25', -900)]),
+    { date: '2026-06-10', balance: -100, next: '2026-06-20' });
+  assert.equal(lowPoint(1000, [e('2026-06-20', 5000), e('2026-06-25', -900)]), null);
+  assert.equal(lowPoint(1000, [e('2026-06-25', -900)]), null);
 });
