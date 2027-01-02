@@ -61,6 +61,8 @@ nav [aria-current]{color:var(--accent)}
 .hero b{display:block;font:750 clamp(44px,13vw,58px)/1.05 var(--body);letter-spacing:-.03em}
 .flow{display:flex;gap:12px 28px;flex-wrap:wrap}
 .flow>span{display:grid;font-size:14px;color:var(--muted)}
+.flow.steps{gap:12px 18px}
+.flow.steps b{font-size:16px}
 .flow b{font-size:18px;color:var(--ink)}
 .key::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;background:var(--c)}
 .k-in{--c:var(--in)} .k-out{--c:var(--out)}

@@ -57,7 +57,7 @@ insert into public.accounts (id, kind, name, balance_cents)
   values ('00000000-0000-0000-0000-0000000000cc', 'spaar', 'Spaarrekening', 0);
 insert into public.accounts (parent_id, kind, name, balance_cents)
   values ('00000000-0000-0000-0000-0000000000cc', 'potje', 'Vakantie', 5000);
-update public.accounts set interest = '[{"from_cents": 0, "percent": 1.5}]', monthly_cents = -500 where kind = 'spaar';
+update public.accounts set interest = '[{"from_cents": 0, "percent": 1.5}]', monthly_cents = -500, same_day = '{"x": true}' where kind = 'spaar';
 insert into public.transfers (from_id, to_id, amount_cents, date, import_id)
   select parent_id, id, 100, '2026-12-01', i from public.accounts,
     unnest('{00000000-0000-0000-0000-0000000000d1,00000000-0000-0000-0000-0000000000d2}'::uuid[]) i where kind = 'potje';
