@@ -44,7 +44,8 @@ test('eigen bedrag wint en een potje gaat niet onder nul', () => {
   assert.equal(items.get('p1').months[7].interest, 0); // rente komt op het vrije potje
   assert.ok(items.get('p2').months[7].interest > 1800);
   for (const i of [0, 3, 7]) {
-    assert.equal(items.get('s').months[i].balance, items.get('p1').months[i].balance + items.get('p2').months[i].balance);
+    // Wat p1 na een lege bodem nog tekort komt, gaat van het totaal af.
+    assert.equal(items.get('s').months[i].balance, 5000 - 3000 * i + items.get('p2').months[i].balance);
     assert.equal(items.get('').months[i].balance, items.get('s').months[i].balance);
   }
   assert.equal(items.get('s').unplaced, true);
@@ -57,6 +58,7 @@ test('een ouder saldo loopt bij tot vandaag', () => {
   // Bekend: 5000 in mei. Daarna gemiddeld 4000 per maand, dus half juni 2000 erbij en eind juni nog eens.
   const s = potForecast(list, moves, '2026-06-15', 2).items.get('s');
   assert.equal(s.balance, 17000);
+  assert.equal(s.known, 15000); // zonder schatting
   assert.deepEqual(s.months.map(m => m.balance), [19000, 23000]);
   // Een saldo van vorig jaar mist de rente die in januari is bijgeschreven.
   const old = [account('s', { balance_cents: 100000, balance_date: '2026-12-31', interest: [{ from_cents: 0, percent: 1.2 }] })];
