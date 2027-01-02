@@ -531,7 +531,7 @@ function monthView() {
 /** De vaste overboekingen die deze maand nog komen, zoals herkend in de vorige maanden. */
 function comingMovesDialog() {
   const list = comingMoves(S.transfers, S.accounts, today());
-  openDialog('Vaste overboekingen deze maand', `<div class="stack"><p class="muted">Deze gingen de laatste twee maanden rond dezelfde dag met hetzelfde bedrag naar een potje of spaarrekening. De app verwacht ze deze maand weer.</p>
+  openDialog('Vaste overboekingen deze maand', `<div class="stack"><p class="muted">Deze gingen de laatste twee maanden met hetzelfde bedrag naar een potje of spaarrekening, automatisch of met de hand. De app verwacht ze deze maand weer.</p>
     <div class="list">${list.map(m => `<div class="item"><span><strong>${esc(accountName(m.to_id))}</strong><span class="muted">van ${esc(accountName(m.from_id))}, rond ${shortDate(m.date)}</span></span><span class="num">${formatAmount(m.amount_cents)}</span></div>`).join('')}</div></div>`);
 }
 

@@ -115,15 +115,14 @@ export function payingBalance(transactions, transfers, accounts, today) {
 
 /**
  * Vaste overboekingen naar potjes en sparen die deze maand nog van de betaalrekeningen af gaan: [{ from_id, to_id, amount_cents, date }].
- * Vast is hetzelfde bedrag naar dezelfde plek, twee maanden achter elkaar rond dezelfde dag. Ging de laatste keer niet door,
- * dan is hij gestopt. Valt de dag vóór het ingevulde saldo, dan zit hij daar al in.
+ * Vast is hetzelfde bedrag naar dezelfde plek, twee maanden achter elkaar. De dag mag verschillen, want sommige gaan met de hand.
+ * Was er vorige maand geen, dan is hij gestopt. Valt de dag vóór het ingevulde saldo, dan zit hij daar al in.
  */
 export function comingMoves(transfers, accounts, today) {
   const account = new Map(accounts.map(a => [a.id, a]));
   const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 864e5;
   const nextDate = date => occurrencesBetween({ start_date: date, every: 1, unit: 'month' }, date, '9999')[0];
   const known = transfers.filter(t => t.date <= today).sort((a, b) => a.date.localeCompare(b.date));
-  const until = known.at(-1)?.date;
   const groups = new Map();
   for (const t of known) {
     if (t.one_off || account.get(t.from_id)?.kind !== 'betaal' || !['spaar', 'potje'].includes(account.get(t.to_id)?.kind)) continue;
@@ -132,8 +131,8 @@ export function comingMoves(transfers, accounts, today) {
   }
   return [...groups.values()].flatMap(list => {
     const last = list.at(-1), date = nextDate(last.date);
-    if (!list.some(t => t !== last && Math.abs(days(nextDate(t.date), last.date)) <= 4)) return [];
-    if (monthOf(date) !== monthOf(today) || days(date, until) > 5 || date <= account.get(last.from_id).balance_date) return [];
+    if (!list.some(t => t !== last && (monthOf(t.date) === shiftMonth(monthOf(last.date), -1) || Math.abs(days(nextDate(t.date), last.date)) <= 4))) return [];
+    if (monthOf(date) !== monthOf(today) || date <= account.get(last.from_id).balance_date) return [];
     return [{ from_id: last.from_id, to_id: last.to_id, amount_cents: last.amount_cents, date }];
   }).sort((a, b) => a.date.localeCompare(b.date) || b.amount_cents - a.amount_cents);
 }
