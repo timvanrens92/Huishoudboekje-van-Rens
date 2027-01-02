@@ -94,6 +94,26 @@ export function monthlyFit(transactions, transfers, accounts, today, incomplete)
 }
 
 /**
+ * Wat er nu op de betaalrekeningen samen staat: de ingevulde saldo's (`filled`) plus wat er na die dag bij kwam en af ging (`moved`).
+ * Boekingen weten niet van welke rekening ze komen. Is niet elk saldo op dezelfde dag ingevuld (`mixed`), dan tellen ze
+ * vanaf de laatste dag en is het een schatting. `unsure` is wat er op de dag van invullen zelf geboekt is: dat kan al in het
+ * saldo zitten en telt daarom niet mee. Null zonder betaalrekening.
+ */
+export function payingBalance(transactions, transfers, accounts, today) {
+  const paying = accounts.filter(a => a.kind === 'betaal');
+  if (!paying.length) return null;
+  const days = paying.map(a => a.balance_date).sort();
+  const since = days.at(-1);
+  // Per rekening, zodat een overboeking tussen twee betaalrekeningen tegen elkaar wegvalt.
+  const sum = (booked, moved) => totals(transactions.filter(t => booked(t.date))).over
+    + paying.reduce((n, a) => transfers.reduce((m, t) => (!moved(t.date, a) ? m
+      : m + (t.to_id === a.id ? t.amount_cents : 0) - (t.from_id === a.id ? t.amount_cents : 0)), n), 0);
+  const filled = paying.reduce((n, a) => n + a.balance_cents, 0);
+  const moved = sum(d => d > since && d <= today, (d, a) => d > a.balance_date && d <= today);
+  return { balance: filled + moved, filled, moved, since, unsure: sum(d => d === since, (d, a) => d === a.balance_date), mixed: days[0] !== since };
+}
+
+/**
  * Wanneer er genoeg in het potje zit voor een doel. Doelen uit hetzelfde potje komen op volgorde aan de beurt.
  * `item` komt uit potForecast(). Geeft 'gehaald', 'genoeg', een maand, of null als het er zo niet van komt.
  */

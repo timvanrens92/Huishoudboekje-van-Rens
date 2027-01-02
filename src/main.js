@@ -9,7 +9,7 @@ import {
 import { prepareTransfers, historyOf, paidAfter } from './transfers.js';
 import { decode, readBankFile, addKeys, uniqueRows, prepare, warnings, pastImports, importDue, suggestedCategories } from './import.js';
 import { potForecast, byPeriod, parseRate } from './pots.js';
-import { unusual, byShop, yearOverview, monthlyFit, goalDate, perYear, spreadCosts } from './insights.js';
+import { unusual, byShop, yearOverview, monthlyFit, payingBalance, goalDate, perYear, spreadCosts } from './insights.js';
 import { missingFiles } from './checks.js';
 import { findRecurring, priceChanges, newAmounts, checkBooked, paidEarly } from './recurring.js';
 import { pdfPages, readRaboPdf } from './rabopdf.js';
@@ -492,12 +492,17 @@ function monthView() {
   const t = totals(list);
   const spent = byCategory(list);
   const now = monthOf(today());
+  // Deze maand telt wat er op de betaalrekeningen staat: geld voor de vaste lasten kwam vaak vorige maand al binnen.
+  const pay = S.month === now ? payingBalance(S.transactions, S.transfers, S.accounts, today()) : null;
   let expect = '';
   if (S.month === now) {
     const coming = S.recurring.flatMap(r => occurrencesBetween(r, today(), `${S.month}-31`).map(() => r));
     const c = totals(coming);
     if (coming.length) {
-      expect = `<p class="expect">Er komt deze maand nog ${formatAmount(c.uitgave)} aan vaste lasten${c.inkomst ? ` en ${formatAmount(c.inkomst)} aan inkomsten` : ''}. Daarna is er <b class="num">${formatAmount(t.over + c.over)}</b> over.</p>`;
+      const later = totals(list.filter(x => x.date > today())).over; // zelf vooruit ingevoerd
+      const after = pay ? `Daarna staat er <b class="num">${formatAmount(pay.balance + later + c.over)}</b> op je betaalrekeningen, als je niets naar potjes overzet.`
+        : `Daarna is er <b class="num">${formatAmount(t.over + c.over)}</b> over.`;
+      expect = `<p class="expect">Er komt deze maand nog ${formatAmount(c.uitgave)} aan vaste lasten${c.inkomst ? ` en ${formatAmount(c.inkomst)} aan inkomsten` : ''}. ${after}</p>`;
     }
   }
   const data = Array.from({ length: 6 }, (_, i) => shiftMonth(S.month, i - 5)).map(m => ({ m, ...totals(inMonth(m)) }));
@@ -505,9 +510,10 @@ function monthView() {
     .filter(c => c.kind === 'uitgave' && spent.get(c.id))
     .sort((a, b) => spent.get(b.id) - spent.get(a.id) || byName(a, b));
   return `<section>
-      <div class="hero"><span class="muted">${S.month < now ? 'Overgehouden' : 'Nu over'}</span><b>${formatAmount(t.over)}</b></div>
-      <div class="flow"><span><span class="key k-in">Inkomsten</span><b class="num">${formatAmount(t.inkomst)}</b></span>
-        <span><span class="key k-out">Uitgaven</span><b class="num">${formatAmount(t.uitgave)}</b></span></div>
+      <div class="hero"><span class="muted">${pay ? 'Nu op je betaalrekeningen' : S.month < now ? 'Overgehouden' : 'Nu over'}</span><b>${formatAmount(pay ? pay.balance : t.over)}</b></div>
+      ${pay ? payingText(pay) : ''}
+      <div class="flow"><span><span class="key k-in">Inkomsten${pay ? ' deze maand' : ''}</span><b class="num">${formatAmount(t.inkomst)}</b></span>
+        <span><span class="key k-out">Uitgaven${pay ? ' deze maand' : ''}</span><b class="num">${formatAmount(t.uitgave)}</b></span></div>
       ${expect}
       ${S.month === now ? importReminder() : missingNotice([S.month])}
     </section>
@@ -516,6 +522,15 @@ function monthView() {
       ${rows.length ? `<div>${rows.map(c => spentRow(c, spent.get(c.id))).join('')}</div>`
         : '<p class="empty">Nog geen uitgaven deze maand. Voeg er een toe met de plusknop.</p>'}
     </section>${incomeBlock(list)}${chart('Laatste zes maanden', data, S.month, 'go-month')}`;
+}
+
+/** Waar het bedrag op de betaalrekeningen vandaan komt en wat er onzeker aan is. */
+function payingText({ filled, moved, since, unsure, mixed }) {
+  const day = shortDate(since);
+  return `<p class="muted">Op ${day} vulde je <span class="num">${formatAmount(filled)}</span> in. ${moved
+    ? `Volgens je boekingen ${moved < 0 ? 'ging er daarna' : 'kwam er daarna'} <span class="num">${formatAmount(Math.abs(moved))}</span> ${moved < 0 ? 'af' : 'bij'}.` : 'Daarna is er niets veranderd.'}${unsure
+    ? ` Op die dag zelf is er ook <span class="num">${formatAmount(Math.abs(unsure))}</span> ${unsure < 0 ? 'af' : 'bij'} geboekt; dat telt niet mee, want het kan al in je saldo zitten.` : ''}${mixed
+    ? " Niet elk saldo is op dezelfde dag ingevuld, dus dit is een schatting." : ''}</p>`;
 }
 
 /** Van wie de inkomsten komen, hoogste eerst; samen precies het bedrag bovenaan. */
